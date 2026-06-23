@@ -7,6 +7,9 @@ prose chronicle — feeding a sci-fi World Anvil setting.
 This repo is a component of a larger app. The captured/built planets are managed as a **searchable
 archive** with a review lifecycle, not one-off exports (see `docs/DECISIONS.md`).
 
+**📖 Running it / something broke?** See **[`docs/OPERATIONS.md`](docs/OPERATIONS.md)** — full
+operations + troubleshooting guide. Autostart module: **`~/.hark/README.md`**.
+
 ## Components
 
 | Dir          | What it is                                                                 | Status |
