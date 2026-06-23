@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- InGameUIAddin entry point. Loads PFLogger.lua as a hidden context, the same
+     mechanism Reseed! uses (<LuaContext FileName="..."/>) on this install. -->
+<Context>
+  <LuaContext FileName="PFLogger" ID="PFLogger" Hidden="1"/>
+</Context>

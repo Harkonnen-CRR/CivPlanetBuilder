@@ -1,0 +1,15 @@
+# build artifacts
+mod/build/
+node_modules/
+dist/
+out/
+
+# local data / captured planets (never the source of truth in git)
+*.sqlite
+*.sqlite-journal
+/store/
+/planets/
+
+# os
+.DS_Store
+Thumbs.db
