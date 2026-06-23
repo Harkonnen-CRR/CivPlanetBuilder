@@ -13,6 +13,7 @@ export function openDb(path = DEFAULT_DB) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 4000;');   // harvester + cockpit both write -> wait, don't error
   db.exec(readFileSync(join(__dir, 'schema.sql'), 'utf8'));
   return db;
 }

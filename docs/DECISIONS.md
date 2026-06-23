@@ -34,6 +34,19 @@ a "upload to World Anvil" to-do once a planet is signed off). Implications:
 - **Harvester branching is per log-session** (cursor seeded from the stream, reset on truncation) so re-reads
   stay idempotent. v1.1 gap: a reload-to-earlier-turn that straddles a Civ relaunch isn't detected as a fork.
 - City/unit ids are per-player → archive keys on `(owner, id)` (verified: all capitals logged `id:8192`).
+
+## World-building lifecycle (confirmed 2026-06-23)
+
+Statuses: `capturing` (every reroll starts here) → `designated` (the keeper; cockpit pins to it and
+offers to clear other throwaways) → `completed` (exported to `planets/<slug>/`). Cockpit prompts to
+designate once a world passes turn 5 (`DESIGNATE_THRESHOLD`), then offers to clear other `capturing`
+games. "Save completed world" writes `timeline.json` + `world.json` + `chronicle.md` + `snapshots/hero.png`.
+
+- **Re-read caveat:** Civ overwrites `Lua.log` only at *relaunch*, not between games — so multiple
+  rerolls in one session accumulate in one log. A purge/clear-others removes them from the DB, but if
+  the harvester restarts and re-reads that same log, they come back. In steady-state (harvester running,
+  reading incrementally) clears stick; a Civ relaunch resets the log naturally. v1.1: persist the read
+  offset or add purge tombstones so clears survive a harvester restart mid-session.
 - Battle attribution: unit death-diff vs diff + a kill/combat runtime hook — probe the Lua API first.
 - Shipping-lane rendering: live-per-era vs accumulated — build both, default accumulated.
 - Improvement weights for city prominence: extract the real `IMPROVEMENT_*` set from the v33.10 XML;

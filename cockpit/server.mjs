@@ -2,26 +2,81 @@
 //   node cockpit/server.mjs        then open http://localhost:7838
 // The viewer polls /api/timeline so the planet updates live as you play.
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, DEFAULT_DB } from '../archive/db.mjs';
 import { exportTimeline, listGames } from '../archive/exporter.mjs';
+import { purge } from '../archive/purge.mjs';
+import { buildChronicle } from '../archive/chronicle.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(__dir, '..');
 const PORT = process.env.PF_PORT || 7838;
 const db = openDb(process.env.PF_DB || DEFAULT_DB);
 
+const setStatus = db.prepare(`UPDATE games SET status=?, name=COALESCE(?, name) WHERE game_id=?`);
+
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const slugify = (s) => String(s).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'world';
 
 function json(res, code, obj) {
   res.writeHead(code, { 'content-type': 'application/json' });
   res.end(JSON.stringify(obj));
 }
+function readBody(req) {
+  return new Promise((resolve) => {
+    let s = ''; req.on('data', (d) => (s += d));
+    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { resolve({}); } });
+  });
+}
+
+// write a finished planet to planets/<slug>/ (timeline, metadata, chronicle, snapshot)
+async function writePlanet(game, name, snapshotDataUrl) {
+  const tl = exportTimeline(db, game);
+  tl.name = name;
+  const dir = join(ROOT, 'planets', slugify(name));
+  await mkdir(join(dir, 'snapshots'), { recursive: true });
+  await writeFile(join(dir, 'timeline.json'), JSON.stringify(tl));
+  await writeFile(join(dir, 'chronicle.md'), buildChronicle(tl));
+  const last = tl.frames.at(-1);
+  await writeFile(join(dir, 'world.json'), JSON.stringify({
+    name, gameId: game, status: 'completed',
+    grid: tl.grid, civs: tl.civs.length, turns: tl.frames.length,
+    yearStart: tl.frames[0]?.year, yearEnd: last?.year,
+    completedAt: new Date().toISOString(),
+  }, null, 2));
+  if (snapshotDataUrl && snapshotDataUrl.startsWith('data:image/png;base64,')) {
+    await writeFile(join(dir, 'snapshots', 'hero.png'),
+      Buffer.from(snapshotDataUrl.split(',')[1], 'base64'));
+  }
+  return dir;
+}
 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`);
+
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      if (url.pathname === '/api/designate') {              // mark this run as the keeper
+        setStatus.run('designated', null, body.game);
+        return json(res, 200, { ok: true, game: body.game, status: 'designated' });
+      }
+      if (url.pathname === '/api/clear-others') {           // purge other throwaway rerolls
+        const others = listGames(db).filter((g) => g.status === 'capturing' && g.game_id !== body.keep);
+        let rows = 0; for (const g of others) rows += purge(db, g.game_id);
+        return json(res, 200, { ok: true, cleared: others.length, rows });
+      }
+      if (url.pathname === '/api/complete') {               // finalise + export planet folder
+        if (!body.name) return json(res, 400, { error: 'name required' });
+        setStatus.run('completed', body.name, body.game);
+        const dir = await writePlanet(body.game, body.name, body.snapshot);
+        return json(res, 200, { ok: true, game: body.game, dir });
+      }
+      return json(res, 404, { error: 'unknown endpoint' });
+    }
+
     if (url.pathname === '/api/games') {
       return json(res, 200, listGames(db));
     }
