@@ -58,6 +58,19 @@
   .wbtn{width:100%;font-size:12.5px;color:var(--ink);background:var(--amber);border:1px solid var(--amber);
     font-weight:600;border-radius:5px;padding:9px;cursor:pointer}
   .wbtn:hover{background:#f1b558}
+  .worlds{display:flex;flex-direction:column;gap:5px;max-height:30vh;overflow:auto}
+  .wrow{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:6px;font-size:12.5px;
+    padding:5px 7px;border:1px solid var(--line);border-radius:5px;background:rgba(0,0,0,.18)}
+  .wrow.active{border-color:var(--amber)}
+  .wrow .wn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .wrow .wst{font:9.5px/1 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--bone-dim)}
+  .wrow .wst.designated{color:var(--amber)}
+  .wrow .wst.completed{color:#5a9e5a}
+  .wbtn2{background:none;border:none;color:var(--bone-dim);cursor:pointer;font-size:14px;padding:1px 5px;border-radius:4px}
+  .wbtn2:hover{color:var(--bone);background:rgba(236,228,210,.1)}
+  .wbtn2.del:hover{color:#d8453a}
+  .capdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#5a9e5a;margin-right:6px;vertical-align:middle}
+  .capdot.off{background:var(--bone-dim)}
 </style>
 
 <div id="app">
@@ -75,6 +88,10 @@
   </div>
   <aside id="side">
     <div class="sec"><h2>Powers</h2><div class="legend" id="legend"></div></div>
+    <div class="sec"><h2><span class="capdot" id="capdot"></span>Capture</h2><div class="ctl">
+      <div class="row"><label>Capture mode (watch Civ log)</label><div class="switch on" id="tCapture"></div></div>
+    </div></div>
+    <div class="sec"><h2>Worlds</h2><div class="worlds" id="worlds"></div></div>
     <div class="sec"><h2>View</h2><div class="ctl">
       <div class="row"><label>Follow live</label><div class="switch on" id="tFollow"></div></div>
       <div class="row"><label>Fog of war</label><div class="switch on" id="tFog"></div></div>
@@ -265,8 +282,50 @@ $("saveWorld").onclick=async()=>{
     if(r.ok){pinnedGame=world.gameId;alert("Saved completed world to:\n"+r.dir);}else alert("Save failed: "+(r.error||"?"));
   }catch(e){alert("Save failed: "+e.message);}
 };
-async function poll(){try{applyTimeline(await fetchTimeline());$("status").style.color="";}
-  catch(e){$("status").textContent="waiting for capture… ("+e.message+")";}}
+async function poll(){
+  try{applyTimeline(await fetchTimeline());$("status").style.color="";}
+  catch(e){$("status").textContent="waiting for capture… ("+e.message+")";}
+  try{renderWorlds(await(await fetch("/api/games")).json());}catch(_){}
+  refreshCapture();
+}
+
+/* capture mode toggle */
+async function refreshCapture(){
+  try{const s=await(await fetch("/api/capture")).json();
+    $("tCapture").classList.toggle("on",!!s.on);
+    $("capdot").classList.toggle("off",!s.on);}catch(_){}
+}
+$("tCapture").onclick=async()=>{
+  const on=!$("tCapture").classList.contains("on");
+  $("tCapture").classList.toggle("on",on);$("capdot").classList.toggle("off",!on);
+  try{await fetch("/api/capture",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({on})});}catch(_){}
+};
+
+/* worlds list (view / delete) */
+function renderWorlds(games){
+  const el=$("worlds");
+  if(!games.length){el.innerHTML='<div class="hint">no worlds captured yet</div>';return;}
+  const activeId=world?world.gameId:null;
+  el.innerHTML="";
+  for(const g of games){
+    const name=g.name||g.human||g.game_id;
+    const row=document.createElement("div");
+    row.className="wrow"+(g.game_id===activeId?" active":"");
+    row.innerHTML=`<span class="wn" title="${g.game_id}">${name}</span>`+
+      `<span class="wst ${g.status}">${g.status} · T${g.maxTurn??0}</span>`+
+      `<span style="white-space:nowrap"><button class="wbtn2" title="view">▸</button><button class="wbtn2 del" title="delete">✕</button></span>`;
+    const btns=row.querySelectorAll("button");
+    btns[0].onclick=()=>{pinnedGame=g.game_id;hidePrompt();poll();};
+    btns[1].onclick=async()=>{
+      if(!confirm(`Delete "${name}"?\nRemoves it from the archive`+(g.status==="completed"?" and deletes its exported folder.":".")))return;
+      try{await fetch("/api/delete",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({game:g.game_id})});}catch(_){}
+      if(pinnedGame===g.game_id)pinnedGame=null;
+      if(world&&world.gameId===g.game_id){world=null;$("pname").textContent="Planet —";}
+      poll();
+    };
+    el.appendChild(row);
+  }
+}
 
 /* transport + toggles */
 function play(){if(playing||!world)return;playing=true;$("playIco").innerHTML='<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';

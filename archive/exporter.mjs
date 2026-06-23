@@ -30,8 +30,11 @@ function decodeRows(rows, W, H, fill, mapChar) {
 
 export function listGames(db) {
   return db.prepare(
-    `SELECT game_id, name, status, width, height, max_branch, last_seen
-     FROM games ORDER BY last_seen DESC`).all();
+    `SELECT g.game_id, g.name, g.status, g.width, g.height, g.max_branch, g.last_seen,
+       (SELECT COUNT(*) FROM turns t WHERE t.game_id = g.game_id) AS turns,
+       (SELECT MAX(turn)  FROM turns t WHERE t.game_id = g.game_id) AS maxTurn,
+       (SELECT name FROM civs c WHERE c.game_id = g.game_id AND c.human = 1 LIMIT 1) AS human
+     FROM games g ORDER BY g.last_seen DESC`).all();
 }
 
 export function exportTimeline(db, gameId, branch = 0) {

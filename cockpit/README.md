@@ -7,11 +7,19 @@ planet evolves as you play.
 ## Run
 
 ```bash
-npm run cockpit          # serves http://localhost:7838
+npm run cockpit          # serves http://localhost:7838 AND captures in-process
 ```
 
-Open `http://localhost:7838` in a browser (WSL2 forwards localhost to Windows).
-The page polls `/api/timeline` every 2s.
+This is the only command you need — **capture runs inside the cockpit** (auto-on at
+boot), so there's no separate harvester terminal. Open `http://localhost:7838` in a
+browser (WSL2 forwards localhost to Windows). The page polls every 2s.
+
+- **Capture mode** — toggle the in-process Lua.log watcher on/off (green dot = on).
+- **Worlds** — every captured world with status + max turn; `▸` views one, `✕` deletes
+  it (and its exported folder if completed). Deletes stick while capture runs; a cockpit
+  restart can revive a world still present in the live log (v1.1: persistent read offset).
+
+(`npm run harvest` still exists for headless/always-on capture without the UI.)
 
 - **Follow live** — snap to the newest turn as the harvester ingests it.
 - **Fog of war** — mask the map to the human team's view (0 unrevealed / 1 foggy /

@@ -2,13 +2,14 @@
 //   node cockpit/server.mjs        then open http://localhost:7838
 // The viewer polls /api/timeline so the planet updates live as you play.
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, DEFAULT_DB } from '../archive/db.mjs';
 import { exportTimeline, listGames } from '../archive/exporter.mjs';
 import { purge } from '../archive/purge.mjs';
 import { buildChronicle } from '../archive/chronicle.mjs';
+import { createCapture } from '../harvester/capture.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dir, '..');
@@ -16,6 +17,11 @@ const PORT = process.env.PF_PORT || 7838;
 const db = openDb(process.env.PF_DB || DEFAULT_DB);
 
 const setStatus = db.prepare(`UPDATE games SET status=?, name=COALESCE(?, name) WHERE game_id=?`);
+const getGame = db.prepare(`SELECT name, status FROM games WHERE game_id=?`);
+
+// capture runs in-process; on by default so just launching the cockpit captures
+const capture = createCapture(db);
+capture.start();
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const slugify = (s) => String(s).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'world';
@@ -57,8 +63,24 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`);
 
+    if (url.pathname === '/api/capture' && req.method === 'GET') {
+      return json(res, 200, capture.status());
+    }
+
     if (req.method === 'POST') {
       const body = await readBody(req);
+      if (url.pathname === '/api/capture') {                // toggle capture mode
+        if (body.on === false) capture.stop(); else capture.start();
+        return json(res, 200, capture.status());
+      }
+      if (url.pathname === '/api/delete') {                 // delete a world (+ its folder if exported)
+        const g = getGame.get(body.game);
+        const rows = purge(db, body.game);
+        if (g && g.status === 'completed' && g.name) {
+          await rm(join(ROOT, 'planets', slugify(g.name)), { recursive: true, force: true });
+        }
+        return json(res, 200, { ok: true, game: body.game, rows });
+      }
       if (url.pathname === '/api/designate') {              // mark this run as the keeper
         setStatus.run('designated', null, body.game);
         return json(res, 200, { ok: true, game: body.game, status: 'designated' });
@@ -101,4 +123,5 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`PlanetForge cockpit: http://localhost:${PORT}`);
   console.log(`  archive: ${process.env.PF_DB || DEFAULT_DB}`);
+  console.log(`  capture: ON (watching ${capture.status().log})`);
 });
