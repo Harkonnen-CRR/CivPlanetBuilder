@@ -151,7 +151,7 @@ function initGL(){
 }
 function resize(){if(!renderer)return;const s=$("stage"),w=s.clientWidth||1,h=s.clientHeight||1;
   renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
-function animate(){requestAnimationFrame(animate);if(opts.spin)pivot.rotation.y+=.0013;stars.rotation.y+=.0002;renderer.render(scene,camera);}
+function animate(){requestAnimationFrame(animate);if(opts.spin)pivot.rotation.y+=.00065;stars.rotation.y+=.0002;renderer.render(scene,camera);}
 
 function setFrame(i){
   if(!world||!world.frames.length)return;
