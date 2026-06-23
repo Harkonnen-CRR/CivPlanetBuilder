@@ -33,6 +33,8 @@ export function createIngest(db) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     terr: db.prepare(`INSERT OR REPLACE INTO territory
       (game_id, branch, turn, y, row) VALUES (?, ?, ?, ?, ?)`),
+    fog: db.prepare(`INSERT OR REPLACE INTO fog
+      (game_id, branch, turn, y, row) VALUES (?, ?, ?, ?, ?)`),
     imp: db.prepare(`INSERT OR REPLACE INTO improvements
       (game_id, branch, turn, x, y, imp, route) VALUES (?, ?, ?, ?, ?, ?, ?)`),
   };
@@ -90,6 +92,9 @@ export function createIngest(db) {
         break;
       case 'terr':
         S.terr.run(g, branchOf(g), rec.t, rec.y, rec.row);
+        break;
+      case 'fog':
+        S.fog.run(g, branchOf(g), rec.t, rec.y, rec.row);
         break;
       case 'imp':
         S.imp.run(g, branchOf(g), rec.t, rec.x, rec.y, nOrNull(rec.imp), nOrNull(rec.route));

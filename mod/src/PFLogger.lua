@@ -12,14 +12,18 @@
 --   turn     /turn  turn number + in-game year
 --   city     /turn  every major civ's cities (read-only, not just visible)
 --   unit     /turn  full unit roster, all major civs (for battle death-diffing)
---   terr     /snap  territory ownership, row-encoded (char per plot), per row
+--   terr     /turn  territory ownership, row-encoded (char per plot), per row
+--   fog      /turn  human team's visibility, row-encoded: 0 unrevealed
+--                   1 revealed-but-foggy  2 currently visible (for the FoW view)
 --   imp      /snap  sparse: plots with an improvement and/or a route
 --
--- Snapshots (terr/imp) run every SNAPSHOT_EVERY turns -- full-map scans every
--- turn are wasteful and century plates don't need per-turn territory.
+-- Capture stays omniscient (all civs) -- the fog layer is a separate VIEW mask so
+-- the cockpit can show the game as the player sees it without losing any truth.
+-- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
+-- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.2.0"
-local SNAPSHOT_EVERY = 3   -- territory/improvement scan cadence (turns)
+local PF_VERSION = "0.3.0"
+local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
 
@@ -119,6 +123,25 @@ local function logTerritory(turn)
   end
 end
 
+-- human team's view, one char per plot: 0 unrevealed, 1 revealed (foggy), 2 visible
+local function logFog(turn)
+  local team = Players[Game.GetActivePlayer()]:GetTeam()
+  local w, h = Map.GetGridSize()
+  for y = 0, h - 1 do
+    local cells = {}
+    for x = 0, w - 1 do
+      local plot = Map.GetPlot(x, y)
+      local c = "0"
+      if plot and plot:IsRevealed(team) then
+        c = plot:IsVisible(team) and "2" or "1"
+      end
+      cells[x + 1] = c
+    end
+    emit(string.format('{"k":"fog","g":%s,"t":%d,"y":%d,"row":%s}',
+      q(gameId()), turn, y, q(table.concat(cells))))
+  end
+end
+
 local function logImprovements(turn)
   local w, h = Map.GetGridSize()
   for y = 0, h - 1 do
@@ -174,8 +197,9 @@ local function logTurn()
   emit(string.format('{"k":"turn","g":%s,"t":%d,"year":%d}', q(gameId()), turn, year))
   scan(logCities, turn)
   scan(logUnits, turn)
+  scan(logTerritory, turn)   -- per turn: cheap row strings, drives the live view
+  scan(logFog, turn)         -- per turn: human visibility for the FoW view mask
   if turn <= 1 or (turn % SNAPSHOT_EVERY) == 0 then
-    scan(logTerritory, turn)
     scan(logImprovements, turn)
   end
 end

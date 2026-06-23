@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS territory (  -- ownership snapshot, row-encoded
   PRIMARY KEY (game_id, branch, turn, y)
 );
 
+CREATE TABLE IF NOT EXISTS fog (        -- human team's view mask, row-encoded
+  game_id TEXT, branch INTEGER, turn INTEGER, y INTEGER, row TEXT,
+  PRIMARY KEY (game_id, branch, turn, y)
+);
+
 CREATE TABLE IF NOT EXISTS improvements (
   game_id TEXT, branch INTEGER, turn INTEGER, x INTEGER, y INTEGER,
   imp TEXT, route INTEGER,
