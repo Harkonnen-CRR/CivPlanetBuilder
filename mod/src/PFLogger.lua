@@ -29,7 +29,7 @@
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.6.0"
+local PF_VERSION = "0.7.0"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -276,6 +276,114 @@ local function logWars(turn)
   end
 end
 
+-- world wonders: which civ/city has each unique "world wonder" building
+local wonderList = nil
+local function getWonderList()
+  if wonderList then return wonderList end
+  wonderList = {}
+  for b in GameInfo.Buildings() do
+    local bc = GameInfo.BuildingClasses[b.BuildingClass]
+    if bc and bc.MaxGlobalInstances == 1 then
+      wonderList[#wonderList + 1] = { id = b.ID, type = b.Type }
+    end
+  end
+  return wonderList
+end
+local function logWonders(turn)
+  local ws = getWonderList()
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() then
+      for city in pl:Cities() do
+        for _, w in ipairs(ws) do
+          if city:IsHasBuilding(w.id) then
+            emit(string.format('{"k":"wonder","g":%s,"t":%d,"civ":%d,"x":%d,"y":%d,"b":%s}',
+              q(gameId()), turn, pid, city:GetX(), city:GetY(), q(w.type)))
+          end
+        end
+      end
+    end
+  end
+end
+
+-- first contact: which major civs have met (engine diffs -> first_contact)
+local function logMet(turn)
+  for a = 0, GameDefines.MAX_MAJOR_CIVS - 2 do
+    local pa = Players[a]
+    if pa and pa:IsAlive() then
+      local ta = pa:GetTeam()
+      for bb = a + 1, GameDefines.MAX_MAJOR_CIVS - 1 do
+        local pb = Players[bb]
+        if pb and pb:IsAlive() then
+          local tb = pb:GetTeam()
+          if ta ~= tb and Teams[ta] and Teams[ta]:IsHasMet(tb) then
+            emit(string.format('{"k":"met","g":%s,"t":%d,"a":%d,"b":%d}', q(gameId()), turn, a, bb))
+          end
+        end
+      end
+    end
+  end
+end
+
+-- golden ages (engine diffs -> golden_age start/end)
+local function logGolden(turn)
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() and pl:IsGoldenAge() then
+      emit(string.format('{"k":"golden","g":%s,"t":%d,"civ":%d}', q(gameId()), turn, pid))
+    end
+  end
+end
+
+-- religion: founder per civ + each city's majority faith (engine -> founded/spread)
+local function logReligion(turn)
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() then
+      local rel = pl:GetReligionCreatedByPlayer()
+      if rel and rel > 0 then
+        emit(string.format('{"k":"relig","g":%s,"t":%d,"civ":%d,"rel":%d}', q(gameId()), turn, pid, rel))
+      end
+      for city in pl:Cities() do
+        local cr = city:GetReligiousMajority()
+        if cr and cr > 0 then
+          emit(string.format('{"k":"crel","g":%s,"t":%d,"x":%d,"y":%d,"rel":%d}',
+            q(gameId()), turn, city:GetX(), city:GetY(), cr))
+        end
+      end
+    end
+  end
+end
+
+-- policy id -> type, once
+local polNamesDone = false
+local function logPolicyNames()
+  if polNamesDone then return end
+  polNamesDone = true
+  for p in GameInfo.Policies() do
+    emit(string.format('{"k":"polname","g":%s,"id":%d,"type":%s}', q(gameId()), p.ID, q(p.Type)))
+  end
+end
+
+-- adopted policies per civ + ideology branch (engine -> policy_adopted / ideology)
+local function logPolicies(turn)
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() then
+      local ids = {}
+      for p in GameInfo.Policies() do
+        if pl:HasPolicy(p.ID) then ids[#ids + 1] = p.ID end
+      end
+      emit(string.format('{"k":"pol","g":%s,"t":%d,"civ":%d,"ids":%s}',
+        q(gameId()), turn, pid, q(table.concat(ids, ","))))
+      local ideo = pl:GetLateGamePolicyTree()
+      if ideo and ideo >= 0 then
+        emit(string.format('{"k":"ideo","g":%s,"t":%d,"civ":%d,"tree":%d}', q(gameId()), turn, pid, ideo))
+      end
+    end
+  end
+end
+
 local function logTurn()
   local turn = Game.GetGameTurn()
   local year = Game.GetGameTurnYear()
@@ -289,6 +397,11 @@ local function logTurn()
     scan(logEras, turn)
     scan(logWars, turn)
     scan(logTechs, turn)
+    scan(logWonders, turn)
+    scan(logMet, turn)
+    scan(logGolden, turn)
+    scan(logReligion, turn)
+    scan(logPolicies, turn)
   end
 end
 
@@ -298,6 +411,7 @@ local function onStart()
   started = true
   scan(logHeader)
   scan(logTechNames)
+  scan(logPolicyNames)
   scan(logNaturalWonders)
   scan(logTerrainOnce)
   logTurn()

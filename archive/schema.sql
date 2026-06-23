@@ -82,6 +82,46 @@ CREATE TABLE IF NOT EXISTS nwonders (    -- natural wonder locations, per game (
   PRIMARY KEY (game_id, x, y)
 );
 
+CREATE TABLE IF NOT EXISTS wonders (     -- world wonders present per snapshot (b = unique building)
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, x INTEGER, y INTEGER, b TEXT,
+  PRIMARY KEY (game_id, branch, turn, b)
+);
+
+CREATE TABLE IF NOT EXISTS met (         -- met major-civ pairs per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, a INTEGER, b INTEGER,
+  PRIMARY KEY (game_id, branch, turn, a, b)
+);
+
+CREATE TABLE IF NOT EXISTS golden (      -- civs in a golden age per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
+CREATE TABLE IF NOT EXISTS religions (   -- religion founded by each civ per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, rel INTEGER,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
+CREATE TABLE IF NOT EXISTS city_religion ( -- each city's majority faith per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, x INTEGER, y INTEGER, rel INTEGER,
+  PRIMARY KEY (game_id, branch, turn, x, y)
+);
+
+CREATE TABLE IF NOT EXISTS polnames (    -- policy id -> type, per game (static)
+  game_id TEXT, pol_id INTEGER, type TEXT,
+  PRIMARY KEY (game_id, pol_id)
+);
+
+CREATE TABLE IF NOT EXISTS policies (    -- each civ's adopted policy ids per snapshot (CSV)
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, ids TEXT,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
+CREATE TABLE IF NOT EXISTS ideologies (  -- each civ's ideology branch per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, tree INTEGER,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
 CREATE TABLE IF NOT EXISTS techs (       -- each civ's known tech ids per snapshot (CSV)
   game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, ids TEXT,
   PRIMARY KEY (game_id, branch, turn, civ)

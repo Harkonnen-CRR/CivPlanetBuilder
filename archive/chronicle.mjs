@@ -8,8 +8,11 @@ const fmtYear = (y) => (y == null ? '?' : y < 0 ? `${Math.abs(y)} BCE` : y === 0
 const eraOfYear = (y) => { let n = 'Ancient'; for (const [e, s] of NARR_ERAS) if (y >= s) n = e; return n; };
 
 export const ALL_EVENT_TYPES = ['city_founded', 'city_captured', 'city_razed', 'battle',
-  'war_declared', 'peace', 'era_advance', 'tech_unlocked', 'ruins_found', 'dig_excavated',
-  'wonder_discovered'];
+  'war_declared', 'peace', 'first_contact', 'era_advance', 'tech_unlocked', 'ruins_found',
+  'dig_excavated', 'wonder_discovered', 'wonder_built', 'great_person_born', 'great_general_born',
+  'religion_founded', 'faith_spread', 'golden_age', 'policy_adopted', 'ideology_adopted',
+  'city_milestone'];
+const titleize = (s, pfx) => String(s || '').replace(pfx, '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
 export function buildChronicle(db, gameId, branch = 0, opts = {}) {
   const types = new Set(opts.types || ALL_EVENT_TYPES);
@@ -41,15 +44,27 @@ export function buildChronicle(db, gameId, branch = 0, opts = {}) {
       case 'tech_unlocked': return `**${c(0)}** mastered *${(e.data.tech || '').replace('TECH_', '').toLowerCase().replace(/_/g, ' ')}*.`;
       case 'ruins_found': return `**${c(0)}** uncovered ancient ruins.`;
       case 'dig_excavated': return `**${c(0)}** excavated an archaeological site, unearthing the past.`;
-      case 'wonder_discovered': return `**${c(0)}** beheld **${(e.data.feature || '').replace('FEATURE_', '').replace(/_/g, ' ')}** for the first time.`;
+      case 'wonder_discovered': return `**${c(0)}** beheld **${titleize(e.data.feature, 'FEATURE_')}** for the first time.`;
+      case 'wonder_built': return `**${c(0)}** completed the wonder of **${titleize(e.data.wonder, 'BUILDING_')}**.`;
+      case 'great_person_born': return `A Great ${titleize(e.data.unit, 'UNIT_GREAT_').replace('Unit ', '')} arose among **${c(0)}**.`;
+      case 'great_general_born': return `A Great General rallied the armies of **${c(0)}**.`;
+      case 'first_contact': return `**${c(0)}** and **${c(1)}** made first contact.`;
+      case 'golden_age': return `**${c(0)}** entered a Golden Age.`;
+      case 'religion_founded': return `**${c(0)}** founded a new faith.`;
+      case 'faith_spread': return `A faith took hold in a new city.`;
+      case 'policy_adopted': return `**${c(0)}** adopted the *${titleize(e.data.policy, 'POLICY_')}* doctrine.`;
+      case 'ideology_adopted': return `**${c(0)}** embraced a guiding ideology.`;
+      case 'city_milestone': return `**${e.data.name}** swelled to ${e.data.pop} citizens.`;
       default: return null;
     }
   };
 
   // filter
+  // these are per-civ and noisy; default to the human's only in prose (events.json keeps all)
+  const HUMAN_ONLY = new Set(['tech_unlocked', 'policy_adopted']);
   const shown = events.filter((e) => {
     if (!types.has(e.type)) return false;
-    if (e.type === 'tech_unlocked' && !techForAll && human && e.civs[0] !== human.player_id) return false;
+    if (HUMAN_ONLY.has(e.type) && !techForAll && human && e.civs[0] !== human.player_id) return false;
     return true;
   });
 

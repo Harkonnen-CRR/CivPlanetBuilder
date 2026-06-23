@@ -45,6 +45,22 @@ export function createIngest(db) {
       (game_id, tech_id, type) VALUES (?, ?, ?)`),
     nwonder: db.prepare(`INSERT OR REPLACE INTO nwonders
       (game_id, x, y, feature) VALUES (?, ?, ?, ?)`),
+    wonder: db.prepare(`INSERT OR REPLACE INTO wonders
+      (game_id, branch, turn, civ, x, y, b) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    met: db.prepare(`INSERT OR REPLACE INTO met
+      (game_id, branch, turn, a, b) VALUES (?, ?, ?, ?, ?)`),
+    golden: db.prepare(`INSERT OR REPLACE INTO golden
+      (game_id, branch, turn, civ) VALUES (?, ?, ?, ?)`),
+    relig: db.prepare(`INSERT OR REPLACE INTO religions
+      (game_id, branch, turn, civ, rel) VALUES (?, ?, ?, ?, ?)`),
+    crel: db.prepare(`INSERT OR REPLACE INTO city_religion
+      (game_id, branch, turn, x, y, rel) VALUES (?, ?, ?, ?, ?, ?)`),
+    polname: db.prepare(`INSERT OR REPLACE INTO polnames
+      (game_id, pol_id, type) VALUES (?, ?, ?)`),
+    pol: db.prepare(`INSERT OR REPLACE INTO policies
+      (game_id, branch, turn, civ, ids) VALUES (?, ?, ?, ?, ?)`),
+    ideo: db.prepare(`INSERT OR REPLACE INTO ideologies
+      (game_id, branch, turn, civ, tree) VALUES (?, ?, ?, ?, ?)`),
     tech: db.prepare(`INSERT OR REPLACE INTO techs
       (game_id, branch, turn, civ, ids) VALUES (?, ?, ?, ?, ?)`),
   };
@@ -120,6 +136,30 @@ export function createIngest(db) {
         break;
       case 'nwonder':
         S.nwonder.run(g, rec.x, rec.y, nOrNull(rec.feature));
+        break;
+      case 'wonder':
+        S.wonder.run(g, branchOf(g), rec.t, rec.civ, rec.x, rec.y, nOrNull(rec.b));
+        break;
+      case 'met':
+        S.met.run(g, branchOf(g), rec.t, rec.a, rec.b);
+        break;
+      case 'golden':
+        S.golden.run(g, branchOf(g), rec.t, rec.civ);
+        break;
+      case 'relig':
+        S.relig.run(g, branchOf(g), rec.t, rec.civ, rec.rel);
+        break;
+      case 'crel':
+        S.crel.run(g, branchOf(g), rec.t, rec.x, rec.y, rec.rel);
+        break;
+      case 'polname':
+        S.polname.run(g, rec.id, nOrNull(rec.type));
+        break;
+      case 'pol':
+        S.pol.run(g, branchOf(g), rec.t, rec.civ, nOrNull(rec.ids));
+        break;
+      case 'ideo':
+        S.ideo.run(g, branchOf(g), rec.t, rec.civ, rec.tree);
         break;
       case 'tech':
         S.tech.run(g, branchOf(g), rec.t, rec.civ, nOrNull(rec.ids));

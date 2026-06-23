@@ -193,6 +193,65 @@ export function deriveEvents(db, gameId, branch = 0) {
     }
   }
 
+  // ---------- GREAT PEOPLE / GREAT GENERALS (great-person unit types appearing) ----------
+  const GP = new Set(['UNIT_SCIENTIST', 'UNIT_ENGINEER', 'UNIT_MERCHANT', 'UNIT_ARTIST',
+    'UNIT_WRITER', 'UNIT_MUSICIAN', 'UNIT_PROPHET', 'UNIT_GREAT_GENERAL', 'UNIT_GREAT_ADMIRAL', 'UNIT_GREAT_DIPLOMAT']);
+  const seenGP = new Set();
+  for (const t of uTurns) for (const u of unitsByTurn.get(t)) {
+    if (!GP.has(u.ut)) continue;
+    const key = u.owner + ':' + u.unit_id;
+    if (seenGP.has(key)) continue;
+    seenGP.add(key);
+    const gen = u.ut === 'UNIT_GREAT_GENERAL' || u.ut === 'UNIT_GREAT_ADMIRAL';
+    add(gen ? 'great_general_born' : 'great_person_born', t, { x: u.x, y: u.y, civs: [u.owner], data: { unit: u.ut } });
+  }
+
+  // ---------- CITY growth milestones ----------
+  const MILES = [5, 10, 15, 20, 25];
+  const cityPeak = new Map();
+  for (const r of q(`SELECT turn, owner, name, x, y, pop FROM cities WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch)) {
+    const key = r.x + ',' + r.y; let prev = cityPeak.get(key) || 0;
+    for (const m of MILES) if (r.pop >= m && m > prev) { add('city_milestone', r.turn, { x: r.x, y: r.y, civs: [r.owner], data: { pop: m, name: r.name } }); prev = m; }
+    cityPeak.set(key, prev);
+  }
+
+  // ---------- FIRST CONTACT (met diff) ----------
+  const metByTurn = byTurn(q(`SELECT turn, a, b FROM met WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const mTurns = sortedKeys(metByTurn);
+  const metSet = (t) => new Set(metByTurn.get(t).map((r) => r.a + ',' + r.b));
+  for (let i = 1; i < mTurns.length; i++) { const cur = metSet(mTurns[i]), prev = metSet(mTurns[i - 1]); for (const p of cur) if (!prev.has(p)) { const [a, b] = p.split(',').map(Number); add('first_contact', mTurns[i], { civs: [a, b] }); } }
+
+  // ---------- GOLDEN AGES (golden diff) ----------
+  const goldByTurn = byTurn(q(`SELECT turn, civ FROM golden WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const gTurns = sortedKeys(goldByTurn);
+  const goldSet = (t) => new Set(goldByTurn.get(t).map((r) => r.civ));
+  for (let i = 0; i < gTurns.length; i++) { const cur = goldSet(gTurns[i]), prev = i ? goldSet(gTurns[i - 1]) : new Set(); for (const civ of cur) if (!prev.has(civ)) add('golden_age', gTurns[i], { civs: [civ] }); }
+
+  // ---------- WORLD WONDERS (first appearance of each unique wonder) ----------
+  const seenWon = new Set();
+  for (const w of q(`SELECT turn, civ, x, y, b FROM wonders WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch))
+    if (!seenWon.has(w.b)) { seenWon.add(w.b); add('wonder_built', w.turn, { x: w.x, y: w.y, civs: [w.civ], data: { wonder: w.b } }); }
+
+  // ---------- RELIGION founded + faith spread ----------
+  const relByTurn = byTurn(q(`SELECT turn, civ, rel FROM religions WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const seenRel = new Set();
+  for (const t of sortedKeys(relByTurn)) for (const r of relByTurn.get(t)) if (!seenRel.has(r.civ)) { seenRel.add(r.civ); add('religion_founded', t, { civs: [r.civ], data: { rel: r.rel } }); }
+  const crByTurn = byTurn(q(`SELECT turn, x, y, rel FROM city_religion WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const crTurns = sortedKeys(crByTurn);
+  const crMap = (t) => { const m = new Map(); for (const r of crByTurn.get(t)) m.set(r.x + ',' + r.y, r.rel); return m; };
+  for (let i = 1; i < crTurns.length; i++) { const cur = crMap(crTurns[i]), prev = crMap(crTurns[i - 1]); for (const [pos, rel] of cur) if (prev.get(pos) !== rel) { const [x, y] = pos.split(',').map(Number); add('faith_spread', crTurns[i], { x, y, data: { rel } }); } }
+
+  // ---------- POLICIES + IDEOLOGY ----------
+  const polName = new Map(q(`SELECT pol_id, type FROM polnames WHERE game_id=?`).all(gameId).map((r) => [r.pol_id, r.type]));
+  const polByTurn = byTurn(q(`SELECT turn, civ, ids FROM policies WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const polT = sortedKeys(polByTurn);
+  const polMap = (t) => { const m = new Map(); for (const r of polByTurn.get(t)) m.set(r.civ, new Set((r.ids || '').split(',').filter(Boolean).map(Number))); return m; };
+  for (let i = 1; i < polT.length; i++) { const cur = polMap(polT[i]), prev = polMap(polT[i - 1]); for (const [civ, ids] of cur) { const before = prev.get(civ) || new Set(); for (const id of ids) if (!before.has(id)) add('policy_adopted', polT[i], { civs: [civ], data: { policy: polName.get(id) || ('POL#' + id) } }); } }
+  const ideoByTurn = byTurn(q(`SELECT turn, civ, tree FROM ideologies WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const ideoT = sortedKeys(ideoByTurn);
+  const ideoMap = (t) => new Map(ideoByTurn.get(t).map((r) => [r.civ, r.tree]));
+  for (let i = 0; i < ideoT.length; i++) { const cur = ideoMap(ideoT[i]), prev = i ? ideoMap(ideoT[i - 1]) : new Map(); for (const [civ, tree] of cur) if (prev.get(civ) !== tree) add('ideology_adopted', ideoT[i], { civs: [civ], data: { tree } }); }
+
   // ---------- write ----------
   db.prepare(`DELETE FROM events WHERE game_id=? AND branch=?`).run(gameId, branch);
   const ins = db.prepare(`INSERT INTO events
