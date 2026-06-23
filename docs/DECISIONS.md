@@ -30,7 +30,10 @@ a "upload to World Anvil" to-do once a planet is signed off). Implications:
 
 ## Open / deferred
 
-- Snapshot cadence N (default 2–3 turns); maybe adaptive by era — decide during harvester/model work.
+- Snapshot cadence N: logger default `SNAPSHOT_EVERY = 3` (territory/improvement scans). Maybe adaptive by era.
+- **Harvester branching is per log-session** (cursor seeded from the stream, reset on truncation) so re-reads
+  stay idempotent. v1.1 gap: a reload-to-earlier-turn that straddles a Civ relaunch isn't detected as a fork.
+- City/unit ids are per-player → archive keys on `(owner, id)` (verified: all capitals logged `id:8192`).
 - Battle attribution: unit death-diff vs diff + a kill/combat runtime hook — probe the Lua API first.
 - Shipping-lane rendering: live-per-era vs accumulated — build both, default accumulated.
 - Improvement weights for city prominence: extract the real `IMPROVEMENT_*` set from the v33.10 XML;

@@ -1,0 +1,13 @@
+{
+  "name": "planetforge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Turn Civ V (LekMod) campaigns into an evolving-planet archive",
+  "scripts": {
+    "harvest": "node harvester/run.mjs",
+    "harvest:once": "node harvester/run.mjs --once",
+    "report": "node archive/report.mjs"
+  },
+  "engines": { "node": ">=22.5" }
+}

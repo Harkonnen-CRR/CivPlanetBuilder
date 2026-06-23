@@ -11,10 +11,10 @@ archive** with a review lifecycle, not one-off exports (see `docs/DECISIONS.md`)
 
 | Dir          | What it is                                                                 | Status |
 |--------------|----------------------------------------------------------------------------|--------|
-| `mod/`       | Civ V logger mod (Lua/XML). Read-only; emits `PFLOG {...}` lines to Lua.log | v0 ✅ written, awaiting in-game test |
-| `harvester/` | Always-on tray companion: tails `Lua.log` → durable store, dedupe + branch | planned |
-| `archive/`   | Durable planet store + core API (SQLite). Source of truth. Report/store/share/search | planned |
-| `cockpit/`   | Electron app (reuses the proven Three.js renderer): watch/build/export      | planned |
+| `mod/`       | Civ V logger mod (Lua/XML). Read-only; emits `PFLOG {...}` lines to Lua.log | v1 ✅ game/civ/terrain/turn/city/unit/territory/improvement capture |
+| `harvester/` | Tails `Lua.log` → archive store; dedupe, branch-on-reload, relaunch recovery | v0 ✅ proven (incl. tests) |
+| `archive/`   | Durable planet store + core API (`node:sqlite`). Source of truth. Report/store/share/search | v0 ✅ schema + ingest + report |
+| `cockpit/`   | Electron app (reuses the proven Three.js renderer): watch/build/export      | planned (milestone 4) |
 
 ## The machine (verified 2026-06-22, this install)
 

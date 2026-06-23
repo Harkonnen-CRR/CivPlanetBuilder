@@ -1,0 +1,106 @@
+// Ingest PFLOG records into the archive. Idempotent (INSERT OR REPLACE on the
+// natural keys) so re-reading the same log -- or a save/reload that re-fires the
+// mod -- never duplicates. A backward turn jump (reloaded an earlier save) forks
+// a new branch instead of overwriting the existing timeline.
+
+const b = (v) => (v ? 1 : 0);
+const nOrNull = (v) => (v === undefined ? null : v);
+
+export function createIngest(db) {
+  const S = {
+    upsertGame: db.prepare(`
+      INSERT INTO games (game_id, width, height, wrap_x, human, first_seen, last_seen)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(game_id) DO UPDATE SET
+        width=excluded.width, height=excluded.height, wrap_x=excluded.wrap_x,
+        human=excluded.human, last_seen=excluded.last_seen`),
+    ensureGame: db.prepare(`
+      INSERT INTO games (game_id, first_seen, last_seen) VALUES (?, ?, ?)
+      ON CONFLICT(game_id) DO UPDATE SET last_seen=excluded.last_seen`),
+    setMaxBranch: db.prepare(
+      `UPDATE games SET max_branch=MAX(max_branch, ?) WHERE game_id=?`),
+    civ: db.prepare(`INSERT OR REPLACE INTO civs
+      (game_id, player_id, civ_type, name, human) VALUES (?, ?, ?, ?, ?)`),
+    terrain: db.prepare(
+      `INSERT OR REPLACE INTO terrain (game_id, y, row) VALUES (?, ?, ?)`),
+    turn: db.prepare(`INSERT OR REPLACE INTO turns
+      (game_id, branch, turn, year) VALUES (?, ?, ?, ?)`),
+    city: db.prepare(`INSERT OR REPLACE INTO cities
+      (game_id, branch, turn, owner, city_id, name, x, y, pop, cap)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    unit: db.prepare(`INSERT OR REPLACE INTO units
+      (game_id, branch, turn, owner, unit_id, ut, x, y, hp, dom)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    terr: db.prepare(`INSERT OR REPLACE INTO territory
+      (game_id, branch, turn, y, row) VALUES (?, ?, ?, ?, ?)`),
+    imp: db.prepare(`INSERT OR REPLACE INTO improvements
+      (game_id, branch, turn, x, y, imp, route) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+  };
+
+  // Per-game cursor: branch + last turn seen, seeded fresh from the log STREAM
+  // (never from the DB) so a full re-read replays identical branch decisions and
+  // INSERT OR REPLACE stays idempotent. Branch numbering is per-session; the
+  // watcher resets it on log truncation (Civ relaunch) via resetCursors().
+  // KNOWN v1.1 gap: a reload-to-earlier-turn that straddles a relaunch boundary
+  // is not detected (we've lost the in-memory lastTurn).
+  const cursor = new Map();
+  const now = () => new Date().toISOString();
+
+  function loadCursor(g) {
+    let st = cursor.get(g);
+    if (!st) { st = { branch: 0, lastTurn: -1 }; cursor.set(g, st); }
+    return st;
+  }
+  const branchOf = (g) => loadCursor(g).branch;
+
+  function handle(rec) {
+    const g = rec.g;
+    if (!g) return;
+    switch (rec.k) {
+      case 'game':
+        S.upsertGame.run(g, nOrNull(rec.w), nOrNull(rec.h), b(rec.wrapX),
+          nOrNull(rec.human), now(), now());
+        break;
+      case 'civ':
+        S.ensureGame.run(g, now(), now());
+        S.civ.run(g, rec.id, nOrNull(rec.civType), nOrNull(rec.name), b(rec.human));
+        break;
+      case 'terrain':
+        S.ensureGame.run(g, now(), now());
+        S.terrain.run(g, rec.y, rec.row);
+        break;
+      case 'turn': {
+        S.ensureGame.run(g, now(), now());
+        const st = loadCursor(g);
+        if (rec.t < st.lastTurn) {            // reloaded an earlier save -> fork
+          st.branch += 1;
+          S.setMaxBranch.run(st.branch, g);
+        }
+        st.lastTurn = rec.t;
+        S.turn.run(g, st.branch, rec.t, nOrNull(rec.year));
+        break;
+      }
+      case 'city':
+        S.city.run(g, branchOf(g), rec.t, rec.owner, rec.id, nOrNull(rec.name),
+          rec.x, rec.y, nOrNull(rec.pop), b(rec.cap));
+        break;
+      case 'unit':
+        S.unit.run(g, branchOf(g), rec.t, rec.owner, rec.id, nOrNull(rec.ut),
+          rec.x, rec.y, nOrNull(rec.hp), nOrNull(rec.dom));
+        break;
+      case 'terr':
+        S.terr.run(g, branchOf(g), rec.t, rec.y, rec.row);
+        break;
+      case 'imp':
+        S.imp.run(g, branchOf(g), rec.t, rec.x, rec.y, nOrNull(rec.imp), nOrNull(rec.route));
+        break;
+      default:
+        break; // unknown kinds ignored (forward-compatible)
+    }
+  }
+
+  // called by the watcher when the log is truncated (Civ relaunch = new session)
+  function resetCursors() { cursor.clear(); }
+
+  return { handle, resetCursors };
+}
