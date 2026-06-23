@@ -1,0 +1,210 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlanetForge Cockpit</title>
+<style>
+  :root{--void:#0a0b14;--void2:#10121f;--bone:#ece4d2;--bone-dim:#9a9583;
+    --line:rgba(236,228,210,.14);--amber:#e8a33d;--ink:#05060c}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--void);color:var(--bone);
+    font-family:system-ui,sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0;display:grid;grid-template-columns:1fr 300px;grid-template-rows:1fr auto}
+  #stage{position:relative;grid-row:1/2;grid-column:1/2;min-height:0}
+  canvas#gl{display:block;position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+  canvas#gl:active{cursor:grabbing}
+  .eyebrow{position:absolute;top:16px;left:20px;z-index:5;pointer-events:none}
+  .eyebrow .k{font:11px/1 ui-monospace,monospace;letter-spacing:.3em;text-transform:uppercase;color:var(--amber)}
+  .eyebrow h1{font-size:22px;margin:.3em 0 0;font-weight:600}
+  .readout{position:absolute;top:14px;right:18px;text-align:right;z-index:5;pointer-events:none}
+  .readout .yr{font-size:34px;font-weight:600;line-height:1}
+  .readout .era{font:11px/1 ui-monospace,monospace;letter-spacing:.25em;text-transform:uppercase;color:var(--amber);margin-top:4px}
+  .readout .turn{font:11px/1 ui-monospace,monospace;color:var(--bone-dim);margin-top:3px}
+  .badge{display:inline-block;margin-top:7px;font:10px/1 ui-monospace,monospace;letter-spacing:.2em;
+    text-transform:uppercase;color:var(--ink);background:var(--amber);padding:3px 7px;border-radius:2px;opacity:0;transition:.25s}
+  .badge.on{opacity:1}
+  #side{grid-row:1/3;grid-column:2/3;background:var(--void2);border-left:1px solid var(--line);
+    display:flex;flex-direction:column;min-height:0}
+  .sec{padding:14px 16px;border-bottom:1px solid var(--line)}
+  .sec h2{font:10px/1 ui-monospace,monospace;letter-spacing:.25em;text-transform:uppercase;color:var(--bone-dim);margin:0 0 10px}
+  .legend{display:flex;flex-direction:column;gap:6px;overflow:auto;max-height:42vh}
+  .civrow{display:grid;grid-template-columns:12px 1fr auto;align-items:center;gap:8px;font-size:13px}
+  .sw{width:12px;height:12px;border-radius:3px}
+  .civrow.lead .civname{color:var(--amber)}
+  .pct{font:12px/1 ui-monospace,monospace;color:var(--bone-dim)}
+  .ctl{display:flex;flex-direction:column;gap:10px}
+  .row{display:flex;align-items:center;gap:10px}
+  .row label{font-size:12px;color:var(--bone-dim);flex:1}
+  .switch{position:relative;width:34px;height:19px;border-radius:11px;background:rgba(236,228,210,.14);cursor:pointer;flex:none;transition:.15s}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--bone);transition:.15s}
+  .switch.on{background:#a9772b}.switch.on::after{left:17px;background:var(--amber)}
+  #transport{grid-row:2/3;grid-column:1/2;background:var(--void2);border-top:1px solid var(--line);
+    padding:12px 18px;display:flex;align-items:center;gap:14px}
+  .play{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;
+    background:rgba(236,228,210,.07);border:1px solid var(--line);color:var(--bone);cursor:pointer}
+  .play svg{width:15px;height:15px;fill:currentColor}
+  #scrub{flex:1;-webkit-appearance:none;height:4px;border-radius:2px;
+    background:linear-gradient(90deg,var(--amber) var(--p,0%),rgba(236,228,210,.16) var(--p,0%))}
+  #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--bone);cursor:pointer}
+  .hint{font:11px/1.4 ui-monospace,monospace;color:var(--bone-dim)}
+</style>
+
+<div id="app">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div class="eyebrow"><div class="k">Orbital Survey · live</div><h1 id="pname">Planet —</h1></div>
+    <div class="readout">
+      <div class="yr" id="yr">—</div><div class="era" id="era">—</div>
+      <div class="turn" id="turn">turn —</div><div class="badge" id="livebadge">live · new turn</div>
+    </div>
+  </div>
+  <aside id="side">
+    <div class="sec"><h2>Powers</h2><div class="legend" id="legend"></div></div>
+    <div class="sec"><h2>View</h2><div class="ctl">
+      <div class="row"><label>Follow live</label><div class="switch on" id="tFollow"></div></div>
+      <div class="row"><label>Fog of war</label><div class="switch on" id="tFog"></div></div>
+      <div class="row"><label>Spin the globe</label><div class="switch on" id="tSpin"></div></div>
+    </div></div>
+    <div class="sec"><div class="hint" id="status">connecting…</div></div>
+  </aside>
+  <div id="transport">
+    <button class="play" id="play" title="Play / pause"><svg viewBox="0 0 24 24" id="playIco"><path d="M8 5v14l11-7z"/></svg></button>
+    <input type="range" id="scrub" min="0" max="0" value="0">
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const TERCOL={0:"#10243f",1:"#1d4a6b",2:"#4a6a37",3:"#7d8042",4:"#b59a54",5:"#6f7560",6:"#cdd5db",7:"#5b5a55"};
+const SCALE=8;
+let world=null, cur=0, playing=false, timer=null, glReady=false;
+let opts={follow:true, fog:true, spin:true};
+
+const ERAS=[["Ancient",-4000],["Classical",-800],["Medieval",500],["Renaissance",1450],["Industrial",1750],["Modern",1900],["Atomic",1945],["Information",1990]];
+const fmtYear=y=>y<0?Math.abs(y)+" BCE":(y===0?"1 CE":y+" CE");
+const eraOf=y=>{let n="Ancient";for(const[e,s]of ERAS)if(y>=s)n=e;return n;};
+const colorOf=id=>{const c=world.civs.find(c=>c.id===id);return c?c.color:"#888";};
+const isHuman=id=>{const c=world.civs.find(c=>c.id===id);return c&&c.you;};
+
+const DC=document.createElement("canvas"), TL=document.createElement("canvas"), FL=document.createElement("canvas");
+function compose(fi){
+  const W=world.grid.width,H=world.grid.height,fr=world.frames[fi];
+  const bw=W*SCALE, bh=Math.round(bw*H/W), sx=bw/W, sy=bh/H;
+  DC.width=bw;DC.height=bh;const g=DC.getContext("2d");
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){g.fillStyle=TERCOL[world.terrain[y*W+x]]||"#10243f";g.fillRect(x*sx,y*sy,sx+1,sy+1);}
+  TL.width=bw;TL.height=bh;const t=TL.getContext("2d");t.clearRect(0,0,bw,bh);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const o=fr.owners[y*W+x];if(o<0)continue;t.fillStyle=colorOf(o);t.fillRect(x*sx-.5,y*sy-.5,sx+1,sy+1);}
+  g.globalAlpha=.42;g.filter="blur("+Math.max(2,sx*.6)+"px)";g.drawImage(TL,0,0);g.filter="none";g.globalAlpha=1;
+  if(opts.fog&&fr.fog){
+    FL.width=bw;FL.height=bh;const f=FL.getContext("2d");f.clearRect(0,0,bw,bh);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const c=fr.fog[y*W+x];const a=c===0?.93:(c===1?.45:0);
+      if(a>0){f.fillStyle="rgba(6,7,14,"+a+")";f.fillRect(x*sx-.5,y*sy-.5,sx+1,sy+1);}}
+    g.filter="blur("+Math.max(1.5,sx*.5)+"px)";g.drawImage(FL,0,0);g.filter="none";
+  }
+  for(const m of world.landmarks){if(m.turn>fr.turn)continue;
+    if(opts.fog&&fr.fog&&!isHuman(m.civ)&&fr.fog[m.y*W+m.x]===0)continue;
+    const px=(m.x+.5)*sx,py=(m.y+.5)*sy,r=Math.max(sx,3);
+    if(m.type==="city"){const rr=(m.cap?.6:.42)*r;
+      g.fillStyle="#0a0a0a";g.beginPath();g.arc(px,py,rr+1.8,0,7);g.fill();
+      g.fillStyle="#f4ecdc";g.beginPath();g.arc(px,py,rr,0,7);g.fill();
+      g.fillStyle=colorOf(m.civ);g.beginPath();g.arc(px,py,rr*.5,0,7);g.fill();
+    }else{const s=r*.6;g.fillStyle=m.type==="citadel"?"#d8453a":"#e8c24d";
+      g.beginPath();g.moveTo(px,py-s);g.lineTo(px+s,py);g.lineTo(px,py+s);g.lineTo(px-s,py);g.closePath();g.fill();}
+  }
+  return DC;
+}
+
+/* three.js globe */
+let renderer,scene,camera,sphere,tex,pivot,stars;
+function initGL(){
+  const cvs=$("gl");
+  renderer=new THREE.WebGLRenderer({canvas:cvs,antialias:true,alpha:true,preserveDrawingBuffer:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(40,2,.1,100);camera.position.set(0,0,3.05);
+  pivot=new THREE.Group();scene.add(pivot);
+  tex=new THREE.CanvasTexture(DC);tex.anisotropy=8;
+  sphere=new THREE.Mesh(new THREE.SphereGeometry(1,96,64),new THREE.MeshPhongMaterial({map:tex,shininess:7,specular:0x1a2233}));
+  sphere.rotation.y=-Math.PI/2;pivot.add(sphere);
+  const am=new THREE.ShaderMaterial({transparent:true,blending:THREE.AdditiveBlending,side:THREE.BackSide,depthWrite:false,
+    uniforms:{c1:{value:new THREE.Color(0x4f86d8)}},
+    vertexShader:"varying vec3 vN;void main(){vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
+    fragmentShader:"varying vec3 vN;uniform vec3 c1;void main(){float i=pow(1.0-abs(dot(vN,vec3(0,0,1))),3.2);gl_FragColor=vec4(c1,i*.9);}"});
+  pivot.add(new THREE.Mesh(new THREE.SphereGeometry(1.14,64,48),am));
+  scene.add(new THREE.AmbientLight(0x5a6076,.9));
+  const sun=new THREE.DirectionalLight(0xfff2dd,1.25);sun.position.set(3,1.5,2.2);scene.add(sun);
+  const sg=new THREE.BufferGeometry(),N=800,pos=new Float32Array(N*3);
+  for(let i=0;i<N;i++){const th=Math.random()*6.283,ph=Math.acos(2*Math.random()-1),R=30+Math.random()*30;
+    pos[i*3]=R*Math.sin(ph)*Math.cos(th);pos[i*3+1]=R*Math.cos(ph);pos[i*3+2]=R*Math.sin(ph)*Math.sin(th);}
+  sg.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  stars=new THREE.Points(sg,new THREE.PointsMaterial({color:0xbfc6d8,size:.13,transparent:true,opacity:.8}));scene.add(stars);
+  resize();addEventListener("resize",resize);
+  if(window.ResizeObserver)new ResizeObserver(resize).observe($("stage"));
+  let drag=false,px=0,py=0;cvs.style.touchAction="none";
+  cvs.addEventListener("pointerdown",e=>{drag=true;px=e.clientX;py=e.clientY;try{cvs.setPointerCapture(e.pointerId)}catch(_){}});
+  cvs.addEventListener("pointermove",e=>{if(!drag)return;pivot.rotation.y+=(e.clientX-px)*.006;
+    pivot.rotation.x=Math.max(-1.2,Math.min(1.2,pivot.rotation.x+(e.clientY-py)*.006));px=e.clientX;py=e.clientY;});
+  const end=e=>{drag=false;try{cvs.releasePointerCapture(e.pointerId)}catch(_){}};
+  cvs.addEventListener("pointerup",end);cvs.addEventListener("pointercancel",end);
+  cvs.addEventListener("wheel",e=>{e.preventDefault();camera.position.z=Math.max(1.7,Math.min(6,camera.position.z+e.deltaY*.0016))},{passive:false});
+  glReady=true;animate();
+}
+function resize(){if(!renderer)return;const s=$("stage"),w=s.clientWidth||1,h=s.clientHeight||1;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+function animate(){requestAnimationFrame(animate);if(opts.spin)pivot.rotation.y+=.0013;stars.rotation.y+=.0002;renderer.render(scene,camera);}
+
+function setFrame(i){
+  if(!world||!world.frames.length)return;
+  cur=Math.max(0,Math.min(world.frames.length-1,i));
+  compose(cur);if(tex){tex.needsUpdate=true;}
+  const fr=world.frames[cur],y=fr.year;
+  $("yr").textContent=fmtYear(y);$("era").textContent=eraOf(y);$("turn").textContent="turn "+fr.turn;
+  const sc=$("scrub");sc.value=cur;sc.style.setProperty("--p",(world.frames.length<2?0:cur/(world.frames.length-1)*100)+"%");
+  legend(fr);
+}
+function legend(fr){
+  const counts={};let total=0;
+  for(const o of fr.owners){if(o>=0){counts[o]=(counts[o]||0)+1;total++;}}
+  const lead=Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0];
+  const el=$("legend");el.innerHTML="";
+  for(const c of world.civs){const pct=total?Math.round((counts[c.id]||0)/total*100):0;
+    const row=document.createElement("div");row.className="civrow"+(String(c.id)===lead?" lead":"");
+    row.innerHTML=`<span class="sw" style="background:${c.color}"></span><span class="civname">${c.name}${c.you?" · you":""}</span><span class="pct">${pct}%</span>`;
+    el.appendChild(row);}
+}
+
+/* data + live */
+async function fetchTimeline(){
+  const q=world&&world.gameId?("?game="+encodeURIComponent(world.gameId)):"";
+  const r=await fetch("/api/timeline"+q);if(!r.ok)throw new Error((await r.json()).error||r.status);
+  return r.json();
+}
+function applyTimeline(d){
+  const had=world?world.frames.length:0;
+  const atEnd=!world||cur>=had-1;
+  world=d;
+  $("pname").textContent="Planet "+(d.name.startsWith("Planet")?d.name.slice(7):d.name);
+  $("scrub").max=Math.max(0,d.frames.length-1);
+  if(!glReady&&d.frames.length){compose(0);initGL();}
+  if(opts.follow||atEnd)setFrame(d.frames.length-1);else setFrame(Math.min(cur,d.frames.length-1));
+  const grew=d.frames.length>had;
+  if(grew&&had>0){const b=$("livebadge");b.classList.add("on");clearTimeout(b._t);b._t=setTimeout(()=>b.classList.remove("on"),1800);}
+  $("status").textContent=`${d.frames.length} turn(s) · ${d.civs.length} powers · branch ${d.branch} · ${d.status}`;
+}
+async function poll(){try{applyTimeline(await fetchTimeline());$("status").style.color="";}
+  catch(e){$("status").textContent="waiting for capture… ("+e.message+")";}}
+
+/* transport + toggles */
+function play(){if(playing||!world)return;playing=true;$("playIco").innerHTML='<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+  opts.follow=false;$("tFollow").classList.remove("on");
+  const step=()=>{if(cur>=world.frames.length-1){stop();return;}setFrame(cur+1);timer=setTimeout(step,300);};step();}
+function stop(){playing=false;clearTimeout(timer);$("playIco").innerHTML='<path d="M8 5v14l11-7z"/>';}
+$("play").onclick=()=>playing?stop():play();
+$("scrub").oninput=e=>{stop();opts.follow=false;$("tFollow").classList.remove("on");setFrame(+e.target.value);};
+function bindSwitch(id,key,after){$(id).onclick=()=>{opts[key]=!opts[key];$(id).classList.toggle("on",opts[key]);if(after)after();};}
+bindSwitch("tFollow","follow",()=>{if(opts.follow&&world)setFrame(world.frames.length-1);});
+bindSwitch("tFog","fog",()=>{if(world){compose(cur);if(tex)tex.needsUpdate=true;}});
+bindSwitch("tSpin","spin");
+
+poll();setInterval(poll,2000);
+</script>

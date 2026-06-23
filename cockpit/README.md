@@ -1,16 +1,31 @@
-# Cockpit (planned — milestone 4)
+# Cockpit
 
-Electron app (Windows) that reuses the proven Three.js renderer (`planet_history_console.html` from the
-build brief) as its core. Reads the archive store, drives the globe live, and holds Record / Build
-planet / Snapshot / Export.
+Live planet viewer. Reuses the proven Three.js globe + `compose()` blur technique
+(terrain → soft territory → fog → markers) and reads the archive **live** so the
+planet evolves as you play.
 
-Carried over from the renderer largely intact: `compose(turnIndex)` (terrain + blurred territory +
-roads + markers), the century sampler/filmstrip, the 3× supersampled PNG + era-plate exports, and the
-tolerant `loadJSON` importer / `timeline.json` schema.
+## Run
 
-**Caveat to verify, not inherit:** in the Claude.ai iframe the globe stuck to one side / drag was
-flaky. The fixes (canvas `position:absolute; inset:0`, `ResizeObserver` on the stage, pointer-capture
-drag) are applied in the source; confirm the globe centers and drags in a real Electron window.
+```bash
+npm run cockpit          # serves http://localhost:7838
+```
 
-The renderer source will be dropped in here at milestone 4, after the capture pipeline
-(mod → Lua.log → harvester → store) is proven.
+Open `http://localhost:7838` in a browser (WSL2 forwards localhost to Windows).
+The page polls `/api/timeline` every 2s.
+
+- **Follow live** — snap to the newest turn as the harvester ingests it.
+- **Fog of war** — mask the map to the human team's view (0 unrevealed / 1 foggy /
+  2 visible). Capture stays omniscient; this is purely a view layer. Off = full truth
+  (for finished planets, which get fog removed anyway).
+- **Spin** — idle globe rotation. Drag to rotate, scroll to zoom.
+
+## API
+- `GET /api/games` — list captured planets
+- `GET /api/timeline?game=<id>&branch=<n>` — exported timeline (defaults to latest game)
+
+## Status / roadmap
+- v0 ✅ served web viewer: terrain, soft territory, fog toggle, live-follow, city
+  landmarks, civ legend, scrub/play.
+- Next: units as live markers, real road/rail network from route tiles, shipping
+  lanes, city-prominence scaling, century era-plate export + chronicle (milestones 5–7).
+- Later: wrap this in Electron for the native tray/autostart shell (milestone 8).
