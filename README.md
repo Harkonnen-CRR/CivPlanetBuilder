@@ -16,6 +16,22 @@ archive** with a review lifecycle, not one-off exports (see `docs/DECISIONS.md`)
 | `archive/`   | Durable planet store + core API (`node:sqlite`). Source of truth. Report/store/share/search | v0 ✅ schema + ingest + report |
 | `cockpit/`   | Electron app (reuses the proven Three.js renderer): watch/build/export      | planned (milestone 4) |
 
+## Autostart — "Hark's Programs"
+
+The cockpit is launched at Windows login via a shared, toggleable autostart registry
+(`~/.hark/`, not part of this repo — it's cross-project). One OS hook (a `.bat` in the
+Windows Startup folder) runs `hark start`, which launches every *enabled* program.
+
+```bash
+~/.hark/hark status                       # master switch + per-program state
+~/.hark/hark disable planetforge-cockpit  # cut off just this program
+~/.hark/hark off                          # KILL SWITCH for all autostart programs
+bash scripts/autostart-register.sh        # (re)register this project into the registry
+```
+
+It only starts/stops processes — never touches program data — so it can't itself cause
+data loss; the master/per-program switches are the "cut it off here" safety valve.
+
 ## The machine (verified 2026-06-22, this install)
 
 - **Civ user data (OneDrive-redirected):**
