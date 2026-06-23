@@ -95,6 +95,7 @@
     <div class="sec"><h2>View</h2><div class="ctl">
       <div class="row"><label>Follow live</label><div class="switch on" id="tFollow"></div></div>
       <div class="row"><label>Fog of war</label><div class="switch on" id="tFog"></div></div>
+      <div class="row"><label>Show units</label><div class="switch on" id="tUnits"></div></div>
       <div class="row"><label>Spin the globe</label><div class="switch on" id="tSpin"></div></div>
       <div class="row" style="margin-top:2px"><button class="wbtn" id="saveWorld">Save completed world</button></div>
       <div class="hint" id="pinline" style="margin-top:1px"></div>
@@ -114,7 +115,7 @@ const $=id=>document.getElementById(id);
 const TERCOL={0:"#10243f",1:"#1d4a6b",2:"#4a6a37",3:"#7d8042",4:"#b59a54",5:"#6f7560",6:"#cdd5db",7:"#5b5a55"};
 const SCALE=8;
 let world=null, cur=0, playing=false, timer=null, glReady=false;
-let opts={follow:true, fog:true, spin:true};
+let opts={follow:true, fog:true, spin:true, units:true};
 let pinnedGame=null;                 // null = follow newest reroll; else pinned game id
 const dismissed=new Set();           // games where the designate prompt was waved off
 
@@ -139,6 +140,11 @@ function compose(fi){
       if(a>0){f.fillStyle="rgba(6,7,14,"+a+")";f.fillRect(x*sx-.5,y*sy-.5,sx+1,sy+1);}}
     g.filter="blur("+Math.max(1.5,sx*.5)+"px)";g.drawImage(FL,0,0);g.filter="none";
   }
+  if(world.roads){for(const rd of world.roads){if(rd.turn>fr.turn)continue;
+    if(opts.fog&&fr.fog&&fr.fog[rd.y*W+rd.x]===0)continue;
+    const px=(rd.x+.5)*sx,py=(rd.y+.5)*sy,s=Math.max(sx,2)*.34;
+    g.fillStyle=rd.route===1?"#241a12":"#473320";          // rail darker than road
+    g.beginPath();g.arc(px,py,s,0,7);g.fill();}}
   for(const m of world.landmarks){if(m.turn>fr.turn)continue;
     if(opts.fog&&fr.fog&&!isHuman(m.civ)&&fr.fog[m.y*W+m.x]===0)continue;
     const px=(m.x+.5)*sx,py=(m.y+.5)*sy,r=Math.max(sx,3);
@@ -149,6 +155,14 @@ function compose(fi){
     }else{const s=r*.6;g.fillStyle=m.type==="citadel"?"#d8453a":"#e8c24d";
       g.beginPath();g.moveTo(px,py-s);g.lineTo(px+s,py);g.lineTo(px,py+s);g.lineTo(px-s,py);g.closePath();g.fill();}
   }
+  if(opts.units&&fr.units){for(const u of fr.units){
+    if(opts.fog&&fr.fog&&!isHuman(u.owner)&&fr.fog[u.y*W+u.x]!==2)continue;  // enemy units only if visible
+    const px=(u.x+.5)*sx,py=(u.y+.5)*sy,rr=Math.max(sx,3)*.3;
+    g.fillStyle=colorOf(u.owner);
+    g.beginPath();g.arc(px,py,rr,0,7);g.fill();
+    g.lineWidth=Math.max(1,sx*.09);
+    g.strokeStyle=isHuman(u.owner)?"#ffffff":"rgba(0,0,0,.55)";   // your units get a white ring
+    g.stroke();}}
   return DC;
 }
 
@@ -350,6 +364,7 @@ $("scrub").oninput=e=>{stop();opts.follow=false;$("tFollow").classList.remove("o
 function bindSwitch(id,key,after){$(id).onclick=()=>{opts[key]=!opts[key];$(id).classList.toggle("on",opts[key]);if(after)after();};}
 bindSwitch("tFollow","follow",()=>{if(opts.follow&&world)setFrame(world.frames.length-1);});
 bindSwitch("tFog","fog",()=>{if(world){compose(cur);if(tex)tex.needsUpdate=true;}});
+bindSwitch("tUnits","units",()=>{if(world){compose(cur);if(tex)tex.needsUpdate=true;}});
 bindSwitch("tSpin","spin");
 
 poll();setInterval(poll,2000);

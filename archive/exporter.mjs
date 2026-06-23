@@ -63,6 +63,8 @@ export function exportTimeline(db, gameId, branch = 0) {
     `SELECT y, row FROM territory WHERE game_id=? AND branch=? AND turn=? ORDER BY y`);
   const fogByTurn = db.prepare(
     `SELECT y, row FROM fog WHERE game_id=? AND branch=? AND turn=? ORDER BY y`);
+  const unitsByTurn = db.prepare(
+    `SELECT owner, ut, x, y, hp, dom FROM units WHERE game_id=? AND branch=? AND turn=?`);
 
   let prevOwners = new Array(W * H).fill(-1);
   let prevFog = new Array(W * H).fill(0);
@@ -72,8 +74,17 @@ export function exportTimeline(db, gameId, branch = 0) {
     const owners = oRows.length ? decodeRows(oRows, W, H, -1, ownerVal) : prevOwners;
     const fog = fRows.length ? decodeRows(fRows, W, H, 0, (ch) => ch.charCodeAt(0) - 48) : prevFog;
     prevOwners = owners; prevFog = fog;
-    return { turn: t.turn, year: t.year, owners, fog };
+    const units = unitsByTurn.all(gameId, branch, t.turn).map((u) => ({
+      owner: u.owner, ut: u.ut, x: u.x, y: H - 1 - u.y, hp: u.hp, dom: u.dom,
+    }));
+    return { turn: t.turn, year: t.year, owners, fog, units };
   });
+
+  // roads: real route tiles (route 0=road, 1=rail), earliest appearance, Y-flipped
+  const roads = db.prepare(
+    `SELECT x, y, MIN(turn) AS t, MAX(route) AS route FROM improvements
+     WHERE game_id=? AND branch=? AND route>=0 GROUP BY x, y`).all(gameId, branch)
+    .map((r) => ({ turn: r.t, x: r.x, y: H - 1 - r.y, route: r.route }));
 
   // landmarks: one per city at its founding (earliest) turn
   const cityRows = db.prepare(
@@ -103,7 +114,7 @@ export function exportTimeline(db, gameId, branch = 0) {
     name: game.name || `Planet ${gameId}`,
     gameId, branch,
     grid: { width: W, height: H, wrapX: !!game.wrap_x },
-    civs, terrain, frames, landmarks, roads: [],
+    civs, terrain, frames, landmarks, roads,
     status: game.status,
   };
 }
