@@ -62,6 +62,45 @@ CREATE TABLE IF NOT EXISTS improvements (
   PRIMARY KEY (game_id, branch, turn, x, y)
 );
 
+CREATE TABLE IF NOT EXISTS eras (        -- each civ's era per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, era INTEGER,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
+CREATE TABLE IF NOT EXISTS wars (        -- at-war major-civ pairs per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, a INTEGER, b INTEGER,
+  PRIMARY KEY (game_id, branch, turn, a, b)
+);
+
+CREATE TABLE IF NOT EXISTS technames (   -- tech id -> type, per game (static)
+  game_id TEXT, tech_id INTEGER, type TEXT,
+  PRIMARY KEY (game_id, tech_id)
+);
+
+CREATE TABLE IF NOT EXISTS nwonders (    -- natural wonder locations, per game (static)
+  game_id TEXT, x INTEGER, y INTEGER, feature TEXT,
+  PRIMARY KEY (game_id, x, y)
+);
+
+CREATE TABLE IF NOT EXISTS techs (       -- each civ's known tech ids per snapshot (CSV)
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, ids TEXT,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
+-- DERIVED history. Recomputed wholesale from the raw tables by archive/events.mjs,
+-- so it is safe to wipe-and-rebuild as the derivation logic improves.
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_id TEXT, branch INTEGER, turn INTEGER, year INTEGER,
+  type TEXT,          -- battle|city_founded|city_captured|city_razed|era_advance|
+                      -- war_declared|peace|tech_unlocked|ruins_found|dig_excavated
+  severity TEXT,      -- skirmish|battle|major_battle|major_defeat|major_victory|NULL
+  x INTEGER, y INTEGER,
+  civs TEXT,          -- JSON array of involved civ ids
+  data TEXT           -- JSON: casualties, names, details
+);
+CREATE INDEX IF NOT EXISTS idx_events_game  ON events (game_id, branch, type);
+
 CREATE INDEX IF NOT EXISTS idx_turns_game   ON turns (game_id, branch);
 CREATE INDEX IF NOT EXISTS idx_cities_turn  ON cities (game_id, branch, turn);
 CREATE INDEX IF NOT EXISTS idx_units_turn   ON units (game_id, branch, turn);

@@ -1,0 +1,215 @@
+// Derive a typed history of events from the raw archive. Idempotent: wipes and
+// rebuilds a game's events, so it can be re-run as the logic improves.
+//
+//   node archive/events.mjs <gameId> [branch]
+//
+// Event types: battle, city_founded, city_captured, city_razed, era_advance,
+// war_declared, peace, tech_unlocked, ruins_found, dig_excavated.
+import { openDb, DEFAULT_DB } from './db.mjs';
+
+// tunable thresholds
+const CFG = {
+  CLUSTER_R: 2,        // tiles: deaths within this radius are one battle
+  BATTLE: 3,           // casualties >= this => "battle"
+  MAJOR: 6,            // casualties >= this => "major_battle"
+  LOPSIDED_MIN: 4,     // one side losing >= this ...
+  LOPSIDED_FRAC: 0.6,  // ... and >= this fraction of all losses => "major_defeat"
+};
+
+const cheb = (dx, dy) => Math.max(Math.abs(dx), Math.abs(dy));
+
+export function deriveEvents(db, gameId, branch = 0) {
+  const q = (sql) => db.prepare(sql);
+  const years = new Map(
+    q(`SELECT turn, year FROM turns WHERE game_id=? AND branch=?`).all(gameId, branch)
+      .map((r) => [r.turn, r.year]));
+  const yearOf = (t) => (years.has(t) ? years.get(t) : null);
+
+  const out = [];
+  const add = (type, turn, { x = null, y = null, civs = [], severity = null, data = null }) =>
+    out.push({ type, turn, year: yearOf(turn), x, y, civs: JSON.stringify(civs),
+      severity, data: data ? JSON.stringify(data) : null });
+
+  // group rows by turn helper
+  const byTurn = (rows) => {
+    const m = new Map();
+    for (const r of rows) { if (!m.has(r.turn)) m.set(r.turn, []); m.get(r.turn).push(r); }
+    return m;
+  };
+  const sortedKeys = (m) => [...m.keys()].sort((a, b) => a - b);
+
+  // ---------- BATTLES (unit death-diffing + clustering) ----------
+  const unitsByTurn = byTurn(
+    q(`SELECT turn, owner, unit_id, ut, x, y, hp FROM units WHERE game_id=? AND branch=? ORDER BY turn`)
+      .all(gameId, branch));
+  const uTurns = sortedKeys(unitsByTurn);
+  for (let i = 1; i < uTurns.length; i++) {
+    const prev = unitsByTurn.get(uTurns[i - 1]);
+    const cur = unitsByTurn.get(uTurns[i]);
+    const t = uTurns[i];
+    const curKeys = new Set(cur.map((u) => u.owner + ':' + u.unit_id));
+    const curTiles = new Set(cur.map((u) => u.owner + '@' + u.x + ',' + u.y));
+    const deaths = [];
+    for (const u of prev) {
+      if (curKeys.has(u.owner + ':' + u.unit_id)) continue;          // survived
+      if (curTiles.has(u.owner + '@' + u.x + ',' + u.y)) continue;   // upgraded in place
+      const damaged = u.hp < 100;
+      const enemyAdj = prev.some((o) => o.owner !== u.owner && cheb(o.x - u.x, o.y - u.y) <= 1);
+      if (!damaged && !enemyAdj) continue;                           // likely disband
+      deaths.push(u);
+    }
+    // greedy spatial clustering
+    const clusters = [];
+    for (const d of deaths) {
+      const c = clusters.find((cl) => cl.some((m) => cheb(m.x - d.x, m.y - d.y) <= CFG.CLUSTER_R));
+      if (c) c.push(d); else clusters.push([d]);
+    }
+    for (const cl of clusters) {
+      const loss = {};
+      for (const d of cl) loss[d.owner] = (loss[d.owner] || 0) + 1;
+      const fighters = new Set(Object.keys(loss).map(Number));
+      for (const o of prev) if (cl.some((m) => cheb(o.x - m.x, o.y - m.y) <= 2)) fighters.add(o.owner);
+      const total = cl.length;
+      const worst = Object.entries(loss).sort((a, b) => b[1] - a[1])[0]; // [civ, count]
+      const defeated = Number(worst[0]);
+      const cx = Math.round(cl.reduce((s, d) => s + d.x, 0) / total);
+      const cy = Math.round(cl.reduce((s, d) => s + d.y, 0) / total);
+      let severity;
+      if (total >= CFG.MAJOR && worst[1] >= CFG.LOPSIDED_MIN && worst[1] >= CFG.LOPSIDED_FRAC * total)
+        severity = 'major_defeat';
+      else if (total >= CFG.MAJOR) severity = 'major_battle';
+      else if (total >= CFG.BATTLE) severity = 'battle';
+      else severity = 'skirmish';
+      const victor = [...fighters].find((c) => c !== defeated);
+      add('battle', t, { x: cx, y: cy, civs: [...fighters], severity,
+        data: { casualties: loss, total, defeated, victor: victor ?? null } });
+    }
+  }
+
+  // ---------- CITY events (founded / captured / razed) ----------
+  const cityByTurn = byTurn(
+    q(`SELECT turn, owner, name, x, y FROM cities WHERE game_id=? AND branch=? ORDER BY turn`)
+      .all(gameId, branch));
+  const cTurns = sortedKeys(cityByTurn);
+  const cityMap = (turn) => {
+    const m = new Map();
+    for (const c of cityByTurn.get(turn)) m.set(c.x + ',' + c.y, c);
+    return m;
+  };
+  for (let i = 0; i < cTurns.length; i++) {
+    const cur = cityMap(cTurns[i]);
+    const prev = i ? cityMap(cTurns[i - 1]) : new Map();
+    for (const [pos, c] of cur) {
+      const before = prev.get(pos);
+      if (!before) {
+        if (i === 0) continue;                                       // baseline, not an event
+        add('city_founded', cTurns[i], { x: c.x, y: c.y, civs: [c.owner], data: { name: c.name } });
+      } else if (before.owner !== c.owner) {
+        add('city_captured', cTurns[i], { x: c.x, y: c.y, civs: [c.owner, before.owner],
+          data: { name: c.name, from: before.owner, to: c.owner } });
+      }
+    }
+    for (const [pos, c] of prev) if (!cur.has(pos))
+      add('city_razed', cTurns[i], { x: c.x, y: c.y, civs: [c.owner], data: { name: c.name } });
+  }
+
+  // ---------- ERA advances ----------
+  const eraByTurn = byTurn(q(`SELECT turn, civ, era FROM eras WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const eTurns = sortedKeys(eraByTurn);
+  const eraMap = (turn) => new Map(eraByTurn.get(turn).map((r) => [r.civ, r.era]));
+  for (let i = 1; i < eTurns.length; i++) {
+    const cur = eraMap(eTurns[i]), prev = eraMap(eTurns[i - 1]);
+    for (const [civ, era] of cur) if ((prev.get(civ) ?? era) < era)
+      add('era_advance', eTurns[i], { civs: [civ], data: { era } });
+  }
+
+  // ---------- WARS (declared / peace) ----------
+  const warByTurn = byTurn(q(`SELECT turn, a, b FROM wars WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const wTurns = sortedKeys(warByTurn);
+  const warSet = (turn) => new Set(warByTurn.get(turn).map((r) => r.a + ',' + r.b));
+  for (let i = 1; i < wTurns.length; i++) {
+    const cur = warSet(wTurns[i]), prev = warSet(wTurns[i - 1]);
+    for (const pair of cur) if (!prev.has(pair)) { const [a, b] = pair.split(',').map(Number); add('war_declared', wTurns[i], { civs: [a, b] }); }
+    for (const pair of prev) if (!cur.has(pair)) { const [a, b] = pair.split(',').map(Number); add('peace', wTurns[i], { civs: [a, b] }); }
+  }
+
+  // ---------- TECH unlocks ----------
+  const techName = new Map(q(`SELECT tech_id, type FROM technames WHERE game_id=?`).all(gameId).map((r) => [r.tech_id, r.type]));
+  const techByTurn = byTurn(q(`SELECT turn, civ, ids FROM techs WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch));
+  const tTurns = sortedKeys(techByTurn);
+  const techMap = (turn) => { const m = new Map(); for (const r of techByTurn.get(turn)) m.set(r.civ, new Set((r.ids || '').split(',').filter(Boolean).map(Number))); return m; };
+  for (let i = 1; i < tTurns.length; i++) {
+    const cur = techMap(tTurns[i]), prev = techMap(tTurns[i - 1]);
+    for (const [civ, ids] of cur) {
+      const before = prev.get(civ) || new Set();
+      for (const id of ids) if (!before.has(id))
+        add('tech_unlocked', tTurns[i], { civs: [civ], data: { tech: techName.get(id) || ('TECH#' + id) } });
+    }
+  }
+
+  // ---------- RUINS found & DIG excavated (from improvement diffs + nearby units) ----------
+  const impRows = q(`SELECT turn, x, y, imp FROM improvements WHERE game_id=? AND branch=?
+    AND imp IN ('IMPROVEMENT_GOODY_HUT','IMPROVEMENT_LANDMARK') ORDER BY turn`).all(gameId, branch);
+  const impByTurn = byTurn(impRows);
+  const impTurns = sortedKeys(impByTurn);
+  const setOf = (turn, type) => new Set(impByTurn.get(turn).filter((r) => r.imp === type).map((r) => r.x + ',' + r.y));
+  const finderAt = (turn, x, y) => {                   // a unit on/adjacent to the tile that turn
+    const us = unitsByTurn.get(turn) || [];
+    const u = us.find((o) => cheb(o.x - x, o.y - y) <= 1);
+    return u ? u.owner : null;
+  };
+  for (let i = 1; i < impTurns.length; i++) {
+    const t = impTurns[i];
+    const huts = setOf(t, 'IMPROVEMENT_GOODY_HUT'), pHuts = setOf(impTurns[i - 1], 'IMPROVEMENT_GOODY_HUT');
+    for (const pos of pHuts) if (!huts.has(pos)) {     // a hut vanished -> popped
+      const [x, y] = pos.split(',').map(Number);
+      const civ = finderAt(t, x, y);
+      if (civ != null) add('ruins_found', t, { x, y, civs: [civ] });
+    }
+    const lms = setOf(t, 'IMPROVEMENT_LANDMARK'), pLms = setOf(impTurns[i - 1], 'IMPROVEMENT_LANDMARK');
+    for (const pos of lms) if (!pLms.has(pos)) {        // a Landmark appeared -> dig excavated
+      const [x, y] = pos.split(',').map(Number);
+      const civ = finderAt(t, x, y);
+      add('dig_excavated', t, { x, y, civs: civ != null ? [civ] : [] });
+    }
+  }
+
+  // ---------- NATURAL WONDER discovery (first turn the human's view reveals it) ----------
+  const human = q(`SELECT player_id FROM civs WHERE game_id=? AND human=1 LIMIT 1`).get(gameId);
+  const nws = q(`SELECT x, y, feature FROM nwonders WHERE game_id=?`).all(gameId);
+  if (human && nws.length) {
+    const fogRows = q(`SELECT turn, y, row FROM fog WHERE game_id=? AND branch=? ORDER BY turn`).all(gameId, branch);
+    const fogTY = new Map();                       // turn -> Map(y -> row)
+    for (const r of fogRows) { if (!fogTY.has(r.turn)) fogTY.set(r.turn, new Map()); fogTY.get(r.turn).set(r.y, r.row); }
+    const fTurns = sortedKeys(fogTY);
+    for (const nw of nws) {
+      for (const t of fTurns) {
+        const row = fogTY.get(t).get(nw.y);
+        if (row && row[nw.x] && row[nw.x] !== '0') {
+          add('wonder_discovered', t, { x: nw.x, y: nw.y, civs: [human.player_id], data: { feature: nw.feature } });
+          break;
+        }
+      }
+    }
+  }
+
+  // ---------- write ----------
+  db.prepare(`DELETE FROM events WHERE game_id=? AND branch=?`).run(gameId, branch);
+  const ins = db.prepare(`INSERT INTO events
+    (game_id, branch, turn, year, type, severity, x, y, civs, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  out.sort((a, b) => a.turn - b.turn);
+  for (const e of out) ins.run(gameId, branch, e.turn, e.year, e.type, e.severity, e.x, e.y, e.civs, e.data);
+  return out.length;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const db = openDb(process.env.PF_DB || DEFAULT_DB);
+  const gameId = process.argv[2];
+  const branch = Number(process.argv[3] || 0);
+  if (!gameId) { console.error('usage: node archive/events.mjs <gameId> [branch]'); process.exit(1); }
+  const n = deriveEvents(db, gameId, branch);
+  const rows = db.prepare(`SELECT type, COUNT(*) c FROM events WHERE game_id=? AND branch=? GROUP BY type ORDER BY c DESC`).all(gameId, branch);
+  console.log(`Derived ${n} events for ${gameId}:`);
+  for (const r of rows) console.log(`  ${r.type.padEnd(16)} ${r.c}`);
+}

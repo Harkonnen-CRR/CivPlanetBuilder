@@ -37,6 +37,16 @@ export function createIngest(db) {
       (game_id, branch, turn, y, row) VALUES (?, ?, ?, ?, ?)`),
     imp: db.prepare(`INSERT OR REPLACE INTO improvements
       (game_id, branch, turn, x, y, imp, route) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    era: db.prepare(`INSERT OR REPLACE INTO eras
+      (game_id, branch, turn, civ, era) VALUES (?, ?, ?, ?, ?)`),
+    war: db.prepare(`INSERT OR REPLACE INTO wars
+      (game_id, branch, turn, a, b) VALUES (?, ?, ?, ?, ?)`),
+    techname: db.prepare(`INSERT OR REPLACE INTO technames
+      (game_id, tech_id, type) VALUES (?, ?, ?)`),
+    nwonder: db.prepare(`INSERT OR REPLACE INTO nwonders
+      (game_id, x, y, feature) VALUES (?, ?, ?, ?)`),
+    tech: db.prepare(`INSERT OR REPLACE INTO techs
+      (game_id, branch, turn, civ, ids) VALUES (?, ?, ?, ?, ?)`),
   };
 
   // Per-game cursor: branch + last turn seen, seeded fresh from the log STREAM
@@ -98,6 +108,21 @@ export function createIngest(db) {
         break;
       case 'imp':
         S.imp.run(g, branchOf(g), rec.t, rec.x, rec.y, nOrNull(rec.imp), nOrNull(rec.route));
+        break;
+      case 'cera':
+        S.era.run(g, branchOf(g), rec.t, rec.civ, nOrNull(rec.era));
+        break;
+      case 'war':
+        S.war.run(g, branchOf(g), rec.t, rec.a, rec.b);
+        break;
+      case 'techname':
+        S.techname.run(g, rec.id, nOrNull(rec.type));
+        break;
+      case 'nwonder':
+        S.nwonder.run(g, rec.x, rec.y, nOrNull(rec.feature));
+        break;
+      case 'tech':
+        S.tech.run(g, branchOf(g), rec.t, rec.civ, nOrNull(rec.ids));
         break;
       default:
         break; // unknown kinds ignored (forward-compatible)

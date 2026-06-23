@@ -16,13 +16,20 @@
 --   fog      /turn  human team's visibility, row-encoded: 0 unrevealed
 --                   1 revealed-but-foggy  2 currently visible (for the FoW view)
 --   imp      /snap  sparse: plots with an improvement and/or a route
+--   cera     /snap  each major civ's current era (engine diffs -> era advances)
+--   war      /snap  at-war major-civ pairs (engine diffs -> war declared / peace)
+--   techname once   tech id -> type map (LekMod has custom techs; read from game)
+--   tech     /snap  each major civ's known tech ids (engine diffs -> tech unlocks)
+--
+-- Ruins found and archaeology digs are NOT captured here -- the engine derives
+-- them from the goody-hut / Landmark improvements + unit positions we already log.
 --
 -- Capture stays omniscient (all civs) -- the fog layer is a separate VIEW mask so
 -- the cockpit can show the game as the player sees it without losing any truth.
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.3.0"
+local PF_VERSION = "0.6.0"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -90,6 +97,53 @@ local function logHeader()
         q(gameId()), pid, pl:GetCivilizationType(),
         q(pl:GetCivilizationShortDescription()),
         (pl:IsHuman() and "true" or "false")))
+    end
+  end
+end
+
+-- tech id -> type, emitted once (read from game so LekMod custom techs are covered)
+local techNamesDone = false
+local function logTechNames()
+  if techNamesDone then return end
+  techNamesDone = true
+  for tech in GameInfo.Technologies() do
+    emit(string.format('{"k":"techname","g":%s,"id":%d,"type":%s}',
+      q(gameId()), tech.ID, q(tech.Type)))
+  end
+end
+
+-- each major civ's known tech ids (engine diffs successive snapshots -> unlocks)
+local function logTechs(turn)
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() then
+      local tt = Teams[pl:GetTeam()]:GetTeamTechs()
+      local ids = {}
+      for tech in GameInfo.Technologies() do
+        if tt:HasTech(tech.ID) then ids[#ids + 1] = tech.ID end
+      end
+      emit(string.format('{"k":"tech","g":%s,"t":%d,"civ":%d,"ids":%s}',
+        q(gameId()), turn, pid, q(table.concat(ids, ","))))
+    end
+  end
+end
+
+-- natural wonder locations, emitted once; the engine derives "discovered" from
+-- the first turn a civ's view (fog) reveals the tile
+local nwDone = false
+local function logNaturalWonders()
+  if nwDone then return end
+  nwDone = true
+  local w, h = Map.GetGridSize()
+  for y = 0, h - 1 do
+    for x = 0, w - 1 do
+      local plot = Map.GetPlot(x, y)
+      if plot and plot:IsNaturalWonder() then
+        local ft = plot:GetFeatureType()
+        local info = ft >= 0 and GameInfo.Features[ft]
+        emit(string.format('{"k":"nwonder","g":%s,"x":%d,"y":%d,"feature":%s}',
+          q(gameId()), x, y, q(info and info.Type or "")))
+      end
     end
   end
 end
@@ -191,6 +245,37 @@ local function logUnits(turn)
   end
 end
 
+-- each major civ's current era (engine diffs successive snapshots -> era advances)
+local function logEras(turn)
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsEverAlive() then
+      emit(string.format('{"k":"cera","g":%s,"t":%d,"civ":%d,"era":%d}',
+        q(gameId()), turn, pid, pl:GetCurrentEra()))
+    end
+  end
+end
+
+-- at-war major-civ pairs (engine diffs -> war declared / peace)
+local function logWars(turn)
+  for a = 0, GameDefines.MAX_MAJOR_CIVS - 2 do
+    local pa = Players[a]
+    if pa and pa:IsAlive() then
+      local ta = pa:GetTeam()
+      for bb = a + 1, GameDefines.MAX_MAJOR_CIVS - 1 do
+        local pb = Players[bb]
+        if pb and pb:IsAlive() then
+          local tb = pb:GetTeam()
+          if ta ~= tb and Teams[ta] and Teams[ta]:IsAtWar(tb) then
+            emit(string.format('{"k":"war","g":%s,"t":%d,"a":%d,"b":%d}',
+              q(gameId()), turn, a, bb))
+          end
+        end
+      end
+    end
+  end
+end
+
 local function logTurn()
   local turn = Game.GetGameTurn()
   local year = Game.GetGameTurnYear()
@@ -201,6 +286,9 @@ local function logTurn()
   scan(logFog, turn)         -- per turn: human visibility for the FoW view mask
   if turn <= 1 or (turn % SNAPSHOT_EVERY) == 0 then
     scan(logImprovements, turn)
+    scan(logEras, turn)
+    scan(logWars, turn)
+    scan(logTechs, turn)
   end
 end
 
@@ -209,6 +297,8 @@ local function onStart()
   if started then return end
   started = true
   scan(logHeader)
+  scan(logTechNames)
+  scan(logNaturalWonders)
   scan(logTerrainOnce)
   logTurn()
 end
