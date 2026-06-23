@@ -29,7 +29,7 @@
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.7.0"
+local PF_VERSION = "0.7.1"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -130,19 +130,30 @@ end
 
 -- natural wonder locations, emitted once; the engine derives "discovered" from
 -- the first turn a civ's view (fog) reveals the tile
+-- natural-wonder feature ids (plot:IsNaturalWonder() is absent in this build)
+local nwFeatures = nil
+local function getNWFeatures()
+  if nwFeatures then return nwFeatures end
+  nwFeatures = {}
+  for f in GameInfo.Features() do
+    if f.NaturalWonder then nwFeatures[f.ID] = f.Type end
+  end
+  return nwFeatures
+end
+
 local nwDone = false
 local function logNaturalWonders()
   if nwDone then return end
   nwDone = true
+  local nwf = getNWFeatures()
   local w, h = Map.GetGridSize()
   for y = 0, h - 1 do
     for x = 0, w - 1 do
       local plot = Map.GetPlot(x, y)
-      if plot and plot:IsNaturalWonder() then
-        local ft = plot:GetFeatureType()
-        local info = ft >= 0 and GameInfo.Features[ft]
+      local ft = plot and plot:GetFeatureType() or -1
+      if ft >= 0 and nwf[ft] then
         emit(string.format('{"k":"nwonder","g":%s,"x":%d,"y":%d,"feature":%s}',
-          q(gameId()), x, y, q(info and info.Type or "")))
+          q(gameId()), x, y, q(nwf[ft])))
       end
     end
   end
