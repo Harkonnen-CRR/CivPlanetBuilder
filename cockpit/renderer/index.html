@@ -273,7 +273,7 @@ function updatePinLine(d){
     const u=$("unpin");if(u)u.onclick=e=>{e.preventDefault();pinnedGame=null;hidePrompt();};}
   else el.textContent="following newest reroll";
 }
-$("saveWorld").onclick=async()=>{
+async function saveCompletedWorld(){
   if(!world)return;
   const name=prompt("Name this completed world:",world.name.startsWith("Planet")?"":world.name);
   if(!name)return;
@@ -281,7 +281,8 @@ $("saveWorld").onclick=async()=>{
   try{const r=await(await fetch('/api/complete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:world.gameId,name,snapshot})})).json();
     if(r.ok){pinnedGame=world.gameId;alert("Saved completed world to:\n"+r.dir);}else alert("Save failed: "+(r.error||"?"));
   }catch(e){alert("Save failed: "+e.message);}
-};
+}
+$("saveWorld").onclick=saveCompletedWorld;
 async function poll(){
   try{applyTimeline(await fetchTimeline());$("status").style.color="";}
   catch(e){$("status").textContent="waiting for capture… ("+e.message+")";}
@@ -289,11 +290,23 @@ async function poll(){
   refreshCapture();
 }
 
-/* capture mode toggle */
+/* capture mode toggle + "Civ closed -> save?" prompt */
+let lastCivClosed=null;
 async function refreshCapture(){
   try{const s=await(await fetch("/api/capture")).json();
     $("tCapture").classList.toggle("on",!!s.on);
-    $("capdot").classList.toggle("off",!s.on);}catch(_){}
+    $("capdot").classList.toggle("off",!s.on);
+    const cc=s.civClosedAt||0;
+    if(lastCivClosed===null)lastCivClosed=cc;            // don't fire for a close before page load
+    else if(cc>lastCivClosed){lastCivClosed=cc;onCivClosed();}
+  }catch(_){}
+}
+function onCivClosed(){
+  if(!world)return;
+  showPrompt('save',world.gameId,
+    "Civ has closed. Save this world before moving on?",
+    "Save world…","Not now",
+    ()=>{hidePrompt();saveCompletedWorld();},()=>hidePrompt());
 }
 $("tCapture").onclick=async()=>{
   const on=!$("tCapture").classList.contains("on");

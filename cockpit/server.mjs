@@ -5,11 +5,17 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { openDb, DEFAULT_DB } from '../archive/db.mjs';
 import { exportTimeline, listGames } from '../archive/exporter.mjs';
 import { purge } from '../archive/purge.mjs';
 import { buildChronicle } from '../archive/chronicle.mjs';
 import { createCapture } from '../harvester/capture.mjs';
+
+const execFileP = promisify(execFile);
+const CMD = '/mnt/c/Windows/System32/cmd.exe';
+const TASKLIST = '/mnt/c/Windows/System32/tasklist.exe';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dir, '..');
@@ -19,9 +25,32 @@ const db = openDb(process.env.PF_DB || DEFAULT_DB);
 const setStatus = db.prepare(`UPDATE games SET status=?, name=COALESCE(?, name) WHERE game_id=?`);
 const getGame = db.prepare(`SELECT name, status FROM games WHERE game_id=?`);
 
+// --- open the Windows browser when the mod loads (debounced) ---
+const AUTO_OPEN = process.env.PF_AUTOOPEN !== '0';
+let lastOpen = 0;
+function openCockpit() {
+  if (!AUTO_OPEN || Date.now() - lastOpen < 60000) return;
+  lastOpen = Date.now();
+  try { spawn(CMD, ['/c', 'start', '', `http://localhost:${PORT}`], { detached: true, stdio: 'ignore' }).unref(); }
+  catch { /* ignore */ }
+}
+
+// --- watch the Civ process so we can prompt to save on close ---
+let civRunning = false, civClosedAt = 0;
+async function pollCiv() {
+  try {
+    const { stdout } = await execFileP(TASKLIST, ['/fo', 'csv', '/nh']);
+    const running = /"Civ[^"]*\.exe"/i.test(stdout);
+    if (civRunning && !running) civClosedAt = Date.now();   // running -> closed
+    civRunning = running;
+  } catch { /* tasklist unavailable; leave state */ }
+}
+setInterval(pollCiv, 5000); pollCiv();
+
 // capture runs in-process; on by default so just launching the cockpit captures
-const capture = createCapture(db);
+const capture = createCapture(db, undefined, { onBoot: openCockpit });
 capture.start();
+const capState = () => ({ ...capture.status(), civRunning, civClosedAt });
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const slugify = (s) => String(s).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'world';
@@ -64,14 +93,14 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, `http://localhost:${PORT}`);
 
     if (url.pathname === '/api/capture' && req.method === 'GET') {
-      return json(res, 200, capture.status());
+      return json(res, 200, capState());
     }
 
     if (req.method === 'POST') {
       const body = await readBody(req);
       if (url.pathname === '/api/capture') {                // toggle capture mode
         if (body.on === false) capture.stop(); else capture.start();
-        return json(res, 200, capture.status());
+        return json(res, 200, capState());
       }
       if (url.pathname === '/api/delete') {                 // delete a world (+ its folder if exported)
         const g = getGame.get(body.game);
