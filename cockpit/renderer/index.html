@@ -116,8 +116,7 @@ const TERCOL={0:"#10243f",1:"#1d4a6b",2:"#4a6a37",3:"#7d8042",4:"#b59a54",5:"#6f
 const SCALE=8;
 let world=null, cur=0, playing=false, timer=null, glReady=false;
 let opts={follow:true, fog:true, spin:true, units:true};
-let pinnedGame=null;                 // null = follow newest reroll; else pinned game id
-const dismissed=new Set();           // games where the designate prompt was waved off
+let pinnedGame=null;                 // null = auto-follow the live game; else a manually-pinned game
 
 const ERAS=[["Ancient",-4000],["Classical",-800],["Medieval",500],["Renaissance",1450],["Industrial",1750],["Modern",1900],["Atomic",1945],["Information",1990]];
 const fmtYear=y=>y<0?Math.abs(y)+" BCE":(y===0?"1 CE":y+" CE");
@@ -241,51 +240,39 @@ function applyTimeline(d){
   const grew=d.frames.length>had;
   if(grew&&had>0){const b=$("livebadge");b.classList.add("on");clearTimeout(b._t);b._t=setTimeout(()=>b.classList.remove("on"),1800);}
   $("status").textContent=`${d.frames.length} turn(s) · ${d.civs.length} powers · branch ${d.branch} · ${d.status}`;
-  if(d.status==='designated'&&pinnedGame!==d.gameId)pinnedGame=d.gameId;
-  evaluateLifecycle(d);
+  checkGameSwitch(d);
   updatePinLine(d);
 }
 
-/* --- world-building lifecycle --- */
-const DESIGNATE_THRESHOLD=5;
+/* --- auto-follow the live game; only ask when it actually switches --- */
 let promptStage=null, promptGame=null;
+let lastTracked=null, lastTrackedTurns=0;   // to detect an auto-switch to a new game
 function showPrompt(stage,game,text,yes,no,onYes,onNo){
   promptStage=stage;promptGame=game;
   $("ptext").textContent=text;$("pYes").textContent=yes;$("pNo").textContent=no;
   $("pYes").onclick=onYes;$("pNo").onclick=onNo;$("prompt").hidden=false;
 }
 function hidePrompt(){$("prompt").hidden=true;promptStage=null;promptGame=null;}
-function evaluateLifecycle(d){
-  const turn=d.frames.length?d.frames[d.frames.length-1].turn:-1;
-  if(d.status==='capturing'&&!pinnedGame&&turn>=DESIGNATE_THRESHOLD&&!dismissed.has(d.gameId)){
-    if(!(promptStage&&promptGame===d.gameId))showDesignate(d);
-  }else if(promptStage==='designate'&&promptGame!==d.gameId){hidePrompt();}
-}
-function showDesignate(d){
-  showPrompt('designate',d.gameId,
-    `This world has reached turn ${d.frames[d.frames.length-1].turn}. Designate it as your world-building run?`,
-    'Designate this world','Keep rerolling',
-    ()=>designate(d),()=>{dismissed.add(d.gameId);hidePrompt();});
-}
-async function designate(d){
-  try{await fetch('/api/designate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:d.gameId})});}catch(_){}
-  pinnedGame=d.gameId;
-  let others=[];
-  try{const g=await(await fetch('/api/games')).json();others=g.filter(x=>x.status==='capturing'&&x.game_id!==d.gameId);}catch(_){}
-  if(others.length){
-    showPrompt('clear',d.gameId,
-      `Designated ✓  Clear the ${others.length} other in-progress reroll game(s)?`,
-      `Clear ${others.length}`,'Keep them',
-      async()=>{try{const r=await(await fetch('/api/clear-others',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keep:d.gameId})})).json();
-        $("status").textContent=`cleared ${r.cleared} reroll(s)`;}catch(_){}hidePrompt();},
-      ()=>hidePrompt());
-  }else hidePrompt();
+// When not pinned and the live game changes to a different one, auto-resume on it —
+// but if the previous game had real progress, confirm it's the right one.
+function checkGameSwitch(d){
+  const prev=lastTracked, prevTurns=lastTrackedTurns;
+  lastTracked=d.gameId; lastTrackedTurns=d.frames.length;
+  if(pinnedGame) return;                          // user chose this one
+  if(!prev || prev===d.gameId) return;            // first load, or still the same game
+  if(prevTurns>=5){                               // the old game mattered -> make sure
+    showPrompt('switch',d.gameId,
+      `Now tracking a different game — ${d.name.replace(/^Planet /,'')}. Is this the one you're playing?`,
+      'Yes, track it','Go back',
+      ()=>hidePrompt(),
+      ()=>{pinnedGame=prev;hidePrompt();poll();});
+  }
 }
 function updatePinLine(d){
   const el=$("pinline");
-  if(pinnedGame){el.innerHTML=`pinned · ${d.status} &nbsp;<a href="#" id="unpin">follow newest ↺</a>`;
-    const u=$("unpin");if(u)u.onclick=e=>{e.preventDefault();pinnedGame=null;hidePrompt();};}
-  else el.textContent="following newest reroll";
+  if(pinnedGame){el.innerHTML=`pinned · ${d.status} &nbsp;<a href="#" id="unfollow">follow live ↺</a>`;
+    const u=$("unfollow");if(u)u.onclick=e=>{e.preventDefault();pinnedGame=null;hidePrompt();poll();};}
+  else el.textContent="following the live game";
 }
 async function saveCompletedWorld(){
   if(!world)return;

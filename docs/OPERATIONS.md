@@ -59,11 +59,12 @@ Env overrides: `PF_PORT`, `PF_LOG`, `PF_DB`, `PF_AUTOOPEN=0` (disable browser po
 2. Launch Civ → **Mods → Single Player → start a game** (must go through the Mods menu —
    see Troubleshooting). The mod prints `PFLOG_BOOT`; the cockpit browser pops up.
 3. Reroll freely — each game is captured as `capturing`; the cockpit follows the newest.
-4. Past **turn 5**, the cockpit prompts to **designate** the keeper, then offers to
-   **clear** the other throwaways.
+4. The cockpit **auto-follows the live game**. If it switches to a different game (a new
+   reroll/reload) and the previous one had real progress, it asks once to confirm you're
+   on the right game. Delete throwaways from the **Worlds** list (`✕`).
 5. **Close Civ** → the cockpit prompts to **save** the world (exports `planets/<slug>/`).
 
-**World lifecycle:** `capturing → designated → completed`.
+**World lifecycle:** `capturing → completed`.
 
 **Cockpit controls:** Capture toggle (●/○) · Worlds list (`▸` view, `✕` delete) ·
 Follow-live · Fog-of-war (your view vs. full truth) · Spin · Save completed world.
@@ -105,9 +106,9 @@ Follow-live · Fog-of-war (your view vs. full truth) · Spin · Save completed w
   stick while capture runs continuously; a **Civ relaunch** resets the log and they stay gone.
   (v1.1 fix: persist the read offset / purge tombstones.)
 
-**Designate prompt never appeared**
-- Needs: cockpit open, the world at **turn ≥ 5**, status `capturing`, and not already pinned.
-- If you pinned a world, click **follow newest ↺** in the panel to resume following rerolls.
+**Cockpit is showing the wrong game**
+- It auto-follows the most recently captured game. To force one, click `▸` on it in the
+  **Worlds** list (pins it); click **follow live ↺** to return to auto-follow.
 
 **Port 7838 already in use / two cockpits**
 - An old instance is lingering. `~/.hark/hark restart planetforge-cockpit`. If started

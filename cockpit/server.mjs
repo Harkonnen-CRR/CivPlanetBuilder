@@ -116,15 +116,6 @@ const server = createServer(async (req, res) => {
         }
         return json(res, 200, { ok: true, game: body.game, rows });
       }
-      if (url.pathname === '/api/designate') {              // mark this run as the keeper
-        setStatus.run('designated', null, body.game);
-        return json(res, 200, { ok: true, game: body.game, status: 'designated' });
-      }
-      if (url.pathname === '/api/clear-others') {           // purge other throwaway rerolls
-        const others = listGames(db).filter((g) => g.status === 'capturing' && g.game_id !== body.keep);
-        let rows = 0; for (const g of others) rows += purge(db, g.game_id);
-        return json(res, 200, { ok: true, cleared: others.length, rows });
-      }
       if (url.pathname === '/api/complete') {               // finalise + export planet folder
         if (!body.name) return json(res, 400, { error: 'name required' });
         setStatus.run('completed', body.name, body.game);
