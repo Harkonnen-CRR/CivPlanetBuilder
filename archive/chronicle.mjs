@@ -14,6 +14,51 @@ export const ALL_EVENT_TYPES = ['city_founded', 'city_captured', 'city_razed', '
   'city_milestone'];
 const titleize = (s, pfx) => String(s || '').replace(pfx, '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
+// deterministic pick from a phrase pool (stable across rebuilds; varies by event)
+function pick(pool, e) {
+  const seed = (e.turn * 73856093) ^ ((e.x || 0) * 19349663) ^ ((e.y || 0) * 83492791);
+  return pool[Math.abs(seed) % pool.length];
+}
+
+// combat phrasing: pools by severity, with heroic (fought wounded) + raid (barbarians) flavor
+function battlePhrase(e, civName) {
+  const d = e.data || {};
+  const sufferer = (d.sufferers && d.sufferers.length) ? civName(d.sufferers[0]) : (d.defeated != null ? civName(d.defeated) : 'a warband');
+  const hero = d.heroicCiv != null ? civName(d.heroicCiv) : sufferer;
+  const vic = d.victor != null ? civName(d.victor) : null;
+  const def = d.defeated != null ? civName(d.defeated) : null;
+  const n = d.total || 0;
+  let s;
+  if (e.severity === 'clash') {
+    s = d.raid
+      ? pick([`Raiders fell upon **${sufferer}**'s outriders.`,
+              `A band of marauders harried the patrols of **${sufferer}**.`,
+              `**${sufferer}** drove raiders from the frontier.`], e)
+      : pick([`Skirmishers of **${sufferer}**${vic ? ` and **${vic}**` : ''} traded blows along the border.`,
+              `A brief clash bloodied **${sufferer}**'s scouts.`,
+              `**${sufferer}** exchanged arrows with a rival patrol.`], e);
+    if (d.heroic) s += ` Though grievously wounded, **${hero}**'s soldiers would not yield — a deed long remembered.`;
+  } else if (e.severity === 'skirmish') {
+    s = pick([`A skirmish near the marches claimed ${n}.`,
+              `Blood was spilled in a frontier clash — ${n} fell.`,
+              `${n} died as ${vic && def ? `**${vic}** met **${def}**` : 'warbands met'} in a sharp skirmish.`], e);
+    if (d.heroic) s += ` Yet **${hero}** fought on through their wounds, and bards sang of it.`;
+  } else if (e.severity === 'battle') {
+    s = pick([`**${vic || 'One host'}** met **${def || 'another'}** in open battle; ${n} fell.`,
+              `Steel rang as **${vic || 'two powers'}** broke **${def || 'their foe'}** — ${n} dead.`], e);
+    if (d.heroic) s += ` Amid the carnage, the wounded of **${hero}** held the line.`;
+  } else if (e.severity === 'major_battle') {
+    s = pick([`A great battle raged; ${n} lay dead before nightfall.`,
+              `The earth drank deep — ${n} perished in a battle of legend${vic && def ? ` between **${vic}** and **${def}**` : ''}.`], e);
+    if (d.heroic) s += ` Songs would name the wounded heroes of **${hero}** who refused to fall.`;
+  } else { // major_defeat
+    s = pick([`The host of **${def}** was shattered${vic ? ` by **${vic}**` : ''} — ${n} lost. A **Major Defeat**.`,
+              `**${def}** met ruin in the field; ${n} dead and the day lost. A **Major Defeat**.`], e);
+    if (d.heroic) s += ` Only the last stand of **${hero}**'s wounded spared it from annihilation.`;
+  }
+  return s;
+}
+
 export function buildChronicle(db, gameId, branch = 0, opts = {}) {
   const types = new Set(opts.types || ALL_EVENT_TYPES);
   const techForAll = !!opts.techForAll;                 // default: only human tech unlocks in prose
@@ -30,14 +75,7 @@ export function buildChronicle(db, gameId, branch = 0, opts = {}) {
       case 'city_founded': return `**${c(0)}** founded **${e.data.name}**.`;
       case 'city_captured': return `**${civName(e.data.to)}** seized **${e.data.name}** from ${civName(e.data.from)}.`;
       case 'city_razed': return `**${e.data.name}** was razed to the ground.`;
-      case 'battle': {
-        const vic = e.data.victor != null ? civName(e.data.victor) : null;
-        const def = e.data.defeated != null ? civName(e.data.defeated) : null;
-        if (e.severity === 'major_defeat') return `The host of **${def}** was shattered${vic ? ` by ${vic}` : ''} — ${e.data.total} fell. A **Major Defeat**.`;
-        if (e.severity === 'major_battle') return `A **major battle**${vic && def ? ` between ${vic} and ${def}` : ''} left ${e.data.total} dead.`;
-        if (e.severity === 'battle') return `A battle${vic && def ? ` between ${vic} and ${def}` : ''} cost ${e.data.total} lives.`;
-        return `A skirmish${def ? ` bloodied ${def}` : ''}.`;
-      }
+      case 'battle': return battlePhrase(e, civName);
       case 'war_declared': return `**${c(0)}** declared war on **${c(1)}**.`;
       case 'peace': return `**${c(0)}** and **${c(1)}** made peace.`;
       case 'era_advance': return `**${c(0)}** entered the **${ERA_NAMES[e.data.era] || 'next'}** age.`;
@@ -60,11 +98,22 @@ export function buildChronicle(db, gameId, branch = 0, opts = {}) {
   };
 
   // filter
-  // these are per-civ and noisy; default to the human's only in prose (events.json keeps all)
-  const HUMAN_ONLY = new Set(['tech_unlocked', 'policy_adopted']);
+  // The human's own ancient history is what matters; non-human civs' granular,
+  // personal-progress events are noise. Show those for the human only (events.json
+  // keeps every civ's). World-shaping events stay for all powers.
+  const HUMAN_ONLY = new Set(['tech_unlocked', 'policy_adopted', 'ruins_found', 'dig_excavated',
+    'city_milestone', 'great_person_born', 'great_general_born', 'wonder_discovered',
+    'faith_spread', 'ideology_adopted']);
+  const hp = human ? human.player_id : -1;
   const shown = events.filter((e) => {
     if (!types.has(e.type)) return false;
-    if (HUMAN_ONLY.has(e.type) && !techForAll && human && e.civs[0] !== human.player_id) return false;
+    if (HUMAN_ONLY.has(e.type) && !techForAll && human && e.civs[0] !== hp) return false;
+    // hide AI-only minor combat (clashes/skirmishes); keep real battles + anything the human is in
+    if (e.type === 'battle') {
+      const humanIn = e.civs.includes(hp);
+      const big = e.severity === 'battle' || e.severity === 'major_battle' || e.severity === 'major_defeat';
+      if (!humanIn && !big) return false;
+    }
     return true;
   });
 

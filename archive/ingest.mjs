@@ -21,6 +21,8 @@ export function createIngest(db) {
       `UPDATE games SET max_branch=MAX(max_branch, ?) WHERE game_id=?`),
     civ: db.prepare(`INSERT OR REPLACE INTO civs
       (game_id, player_id, civ_type, name, human) VALUES (?, ?, ?, ?, ?)`),
+    minor: db.prepare(`INSERT OR REPLACE INTO minors
+      (game_id, id, name, barb) VALUES (?, ?, ?, ?)`),
     terrain: db.prepare(
       `INSERT OR REPLACE INTO terrain (game_id, y, row) VALUES (?, ?, ?)`),
     turn: db.prepare(`INSERT OR REPLACE INTO turns
@@ -92,6 +94,10 @@ export function createIngest(db) {
       case 'civ':
         S.ensureGame.run(g, now(), now());
         S.civ.run(g, rec.id, nOrNull(rec.civType), nOrNull(rec.name), b(rec.human));
+        break;
+      case 'minor':
+        S.ensureGame.run(g, now(), now());
+        S.minor.run(g, rec.id, nOrNull(rec.name), b(rec.barb));
         break;
       case 'terrain':
         S.ensureGame.run(g, now(), now());

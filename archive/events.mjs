@@ -38,7 +38,12 @@ export function deriveEvents(db, gameId, branch = 0) {
   };
   const sortedKeys = (m) => [...m.keys()].sort((a, b) => a - b);
 
-  // ---------- BATTLES (unit death-diffing + clustering) ----------
+  // ---------- COMBAT: clashes (HP loss) + battles (deaths), clustered ----------
+  // Owner classification: majors (civs) + minors/barbarians (minors table, present
+  // once barbarian/city-state capture is on; empty for older games).
+  const minors = new Map(q(`SELECT id, name, barb FROM minors WHERE game_id=?`).all(gameId).map((r) => [r.id, { name: r.name, barb: !!r.barb }]));
+  const isBarb = (id) => !!minors.get(id)?.barb;
+
   const unitsByTurn = byTurn(
     q(`SELECT turn, owner, unit_id, ut, x, y, hp FROM units WHERE game_id=? AND branch=? ORDER BY turn`)
       .all(gameId, branch));
@@ -47,42 +52,56 @@ export function deriveEvents(db, gameId, branch = 0) {
     const prev = unitsByTurn.get(uTurns[i - 1]);
     const cur = unitsByTurn.get(uTurns[i]);
     const t = uTurns[i];
-    const curKeys = new Set(cur.map((u) => u.owner + ':' + u.unit_id));
+    const curByKey = new Map(cur.map((u) => [u.owner + ':' + u.unit_id, u]));
     const curTiles = new Set(cur.map((u) => u.owner + '@' + u.x + ',' + u.y));
-    const deaths = [];
+
+    // a "hit" is a death (unit gone) or a wound (hp dropped, survived)
+    const hits = [];
     for (const u of prev) {
-      if (curKeys.has(u.owner + ':' + u.unit_id)) continue;          // survived
-      if (curTiles.has(u.owner + '@' + u.x + ',' + u.y)) continue;   // upgraded in place
-      const damaged = u.hp < 100;
-      const enemyAdj = prev.some((o) => o.owner !== u.owner && cheb(o.x - u.x, o.y - u.y) <= 1);
-      if (!damaged && !enemyAdj) continue;                           // likely disband
-      deaths.push(u);
+      const cu = curByKey.get(u.owner + ':' + u.unit_id);
+      if (!cu) {                                                      // gone
+        if (curTiles.has(u.owner + '@' + u.x + ',' + u.y)) continue;  // upgraded in place
+        const enemyAdj = prev.some((o) => o.owner !== u.owner && cheb(o.x - u.x, o.y - u.y) <= 1);
+        if (u.hp < 100 || enemyAdj)
+          hits.push({ kind: 'death', owner: u.owner, ut: u.ut, x: u.x, y: u.y, hpFrom: u.hp, hpTo: 0 });
+      } else if (cu.hp < u.hp) {                                      // wounded but survived
+        hits.push({ kind: 'wound', owner: u.owner, ut: u.ut, x: cu.x, y: cu.y, hpFrom: u.hp, hpTo: cu.hp });
+      }
     }
-    // greedy spatial clustering
+    if (!hits.length) continue;
+
     const clusters = [];
-    for (const d of deaths) {
-      const c = clusters.find((cl) => cl.some((m) => cheb(m.x - d.x, m.y - d.y) <= CFG.CLUSTER_R));
-      if (c) c.push(d); else clusters.push([d]);
+    for (const h of hits) {
+      const c = clusters.find((cl) => cl.some((m) => cheb(m.x - h.x, m.y - h.y) <= CFG.CLUSTER_R));
+      if (c) c.push(h); else clusters.push([h]);
     }
     for (const cl of clusters) {
+      const deaths = cl.filter((h) => h.kind === 'death');
+      const wounds = cl.filter((h) => h.kind === 'wound');
       const loss = {};
-      for (const d of cl) loss[d.owner] = (loss[d.owner] || 0) + 1;
-      const fighters = new Set(Object.keys(loss).map(Number));
-      for (const o of prev) if (cl.some((m) => cheb(o.x - m.x, o.y - m.y) <= 2)) fighters.add(o.owner);
-      const total = cl.length;
-      const worst = Object.entries(loss).sort((a, b) => b[1] - a[1])[0]; // [civ, count]
-      const defeated = Number(worst[0]);
-      const cx = Math.round(cl.reduce((s, d) => s + d.x, 0) / total);
-      const cy = Math.round(cl.reduce((s, d) => s + d.y, 0) / total);
+      for (const d of deaths) loss[d.owner] = (loss[d.owner] || 0) + 1;
+      const sufferers = new Set(cl.map((h) => h.owner));
+      const involved = new Set(sufferers);
+      for (const o of prev) if (cl.some((m) => cheb(o.x - m.x, o.y - m.y) <= 2)) involved.add(o.owner);
+      const total = deaths.length;
+      const cx = Math.round(cl.reduce((s, h) => s + h.x, 0) / cl.length);
+      const cy = Math.round(cl.reduce((s, h) => s + h.y, 0) / cl.length);
+      const opponents = [...involved].filter((id) => !sufferers.has(id));
+      const raid = opponents.some(isBarb) || (opponents.length === 0 && sufferers.size === 1); // barbarian or unattributed lone wounds
+      // heroism: a unit that fought on at low health (ended very low, or was already badly wounded)
+      const heroHit = cl.find((h) => h.kind === 'wound' && (h.hpTo < 35 || h.hpFrom < 55));
+      const worst = Object.entries(loss).sort((a, b) => b[1] - a[1])[0];
       let severity;
-      if (total >= CFG.MAJOR && worst[1] >= CFG.LOPSIDED_MIN && worst[1] >= CFG.LOPSIDED_FRAC * total)
-        severity = 'major_defeat';
+      if (total === 0) severity = 'clash';
+      else if (total >= CFG.MAJOR && worst[1] >= CFG.LOPSIDED_MIN && worst[1] >= CFG.LOPSIDED_FRAC * total) severity = 'major_defeat';
       else if (total >= CFG.MAJOR) severity = 'major_battle';
       else if (total >= CFG.BATTLE) severity = 'battle';
       else severity = 'skirmish';
-      const victor = [...fighters].find((c) => c !== defeated);
-      add('battle', t, { x: cx, y: cy, civs: [...fighters], severity,
-        data: { casualties: loss, total, defeated, victor: victor ?? null } });
+      const defeated = worst ? Number(worst[0]) : null;
+      const victor = [...involved].find((c) => c !== defeated && !sufferers.has(c)) ?? null;
+      add('battle', t, { x: cx, y: cy, civs: [...involved], severity, data: {
+        casualties: loss, total, wounded: wounds.length, defeated, victor,
+        sufferers: [...sufferers], raid, heroic: !!heroHit, heroicCiv: heroHit ? heroHit.owner : null } });
     }
   }
 

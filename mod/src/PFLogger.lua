@@ -29,7 +29,7 @@
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.7.1"
+local PF_VERSION = "0.8.0"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -97,6 +97,21 @@ local function logHeader()
         q(gameId()), pid, pl:GetCivilizationType(),
         q(pl:GetCivilizationShortDescription()),
         (pl:IsHuman() and "true" or "false")))
+    end
+  end
+end
+
+-- city-states + barbarians (owner ids >= MAX_MAJOR_CIVS), emitted once
+local minorsDone = false
+local function logMinors()
+  if minorsDone then return end
+  minorsDone = true
+  for pid = GameDefines.MAX_MAJOR_CIVS, GameDefines.MAX_CIV_PLAYERS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsEverAlive() then
+      emit(string.format('{"k":"minor","g":%s,"id":%d,"name":%s,"barb":%s}',
+        q(gameId()), pid, q(pl:GetCivilizationShortDescription()),
+        (pl:IsBarbarian() and "true" or "false")))
     end
   end
 end
@@ -227,7 +242,7 @@ local function logImprovements(turn)
 end
 
 local function logCities(turn)
-  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+  for pid = 0, GameDefines.MAX_CIV_PLAYERS - 1 do   -- all players incl. city-states
     local pl = Players[pid]
     if pl and pl:IsAlive() then
       for city in pl:Cities() do
@@ -242,7 +257,7 @@ local function logCities(turn)
 end
 
 local function logUnits(turn)
-  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+  for pid = 0, GameDefines.MAX_CIV_PLAYERS - 1 do    -- all players incl. barbarians + city-states
     local pl = Players[pid]
     if pl and pl:IsAlive() then
       for unit in pl:Units() do
@@ -421,6 +436,7 @@ local function onStart()
   if started then return end
   started = true
   scan(logHeader)
+  scan(logMinors)
   scan(logTechNames)
   scan(logPolicyNames)
   scan(logNaturalWonders)

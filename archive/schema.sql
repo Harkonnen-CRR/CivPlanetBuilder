@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS civs (
   PRIMARY KEY (game_id, player_id)
 );
 
+CREATE TABLE IF NOT EXISTS minors (     -- city-states + barbarians (owner ids >= MAX_MAJOR_CIVS)
+  game_id TEXT, id INTEGER, name TEXT, barb INTEGER,
+  PRIMARY KEY (game_id, id)
+);
+
 CREATE TABLE IF NOT EXISTS terrain (   -- static base map, one row per map row
   game_id TEXT, y INTEGER, row TEXT,
   PRIMARY KEY (game_id, y)
