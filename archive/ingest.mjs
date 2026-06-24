@@ -63,6 +63,13 @@ export function createIngest(db) {
       (game_id, branch, turn, civ, ids) VALUES (?, ?, ?, ?, ?)`),
     ideo: db.prepare(`INSERT OR REPLACE INTO ideologies
       (game_id, branch, turn, civ, tree) VALUES (?, ?, ?, ?, ?)`),
+    score: db.prepare(`INSERT OR REPLACE INTO scores
+      (game_id, branch, turn, civ, score, culture, tourism, science, faith, gold, might, works, ship, infl)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    csally: db.prepare(`INSERT OR REPLACE INTO csally
+      (game_id, branch, turn, cs, ally) VALUES (?, ?, ?, ?, ?)`),
+    victory: db.prepare(`INSERT OR REPLACE INTO victories
+      (game_id, turn, civ, vtype) VALUES (?, ?, ?, ?)`),
     tech: db.prepare(`INSERT OR REPLACE INTO techs
       (game_id, branch, turn, civ, ids) VALUES (?, ?, ?, ?, ?)`),
   };
@@ -166,6 +173,17 @@ export function createIngest(db) {
         break;
       case 'ideo':
         S.ideo.run(g, branchOf(g), rec.t, rec.civ, rec.tree);
+        break;
+      case 'score':
+        S.score.run(g, branchOf(g), rec.t, rec.civ, nOrNull(rec.score), nOrNull(rec.culture),
+          nOrNull(rec.tourism), nOrNull(rec.science), nOrNull(rec.faith), nOrNull(rec.gold),
+          nOrNull(rec.might), nOrNull(rec.works), nOrNull(rec.ship), nOrNull(rec.infl));
+        break;
+      case 'csally':
+        S.csally.run(g, branchOf(g), rec.t, rec.cs, rec.ally);
+        break;
+      case 'victory':
+        S.victory.run(g, rec.t, rec.civ, nOrNull(rec.vtype));
         break;
       case 'tech':
         S.tech.run(g, branchOf(g), rec.t, rec.civ, nOrNull(rec.ids));

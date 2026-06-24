@@ -29,7 +29,7 @@
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.8.0"
+local PF_VERSION = "0.9.0"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -410,6 +410,87 @@ local function logPolicies(turn)
   end
 end
 
+-- safe numeric getter: a missing API in this build returns -1 instead of breaking
+-- the whole scan (so one absent method doesn't drop the entire scorecard)
+local function num(fn)
+  local ok, v = pcall(fn)
+  if ok and type(v) == "number" then return math.floor(v) end
+  return -1
+end
+
+local SHIP_PARTS = { "PROJECT_SPACESHIP_BOOSTER", "PROJECT_SPACESHIP_COCKPIT",
+  "PROJECT_SPACESHIP_STASIS_CHAMBER", "PROJECT_SPACESHIP_ENGINE" }
+local function spaceshipCount(pl)
+  local team = Teams[pl:GetTeam()]
+  local n = 0
+  for _, p in ipairs(SHIP_PARTS) do
+    local id = GameInfoTypes[p]
+    if id then local ok, v = pcall(function() return team:GetProjectCount(id) end); if ok and v then n = n + v end end
+  end
+  return n
+end
+
+-- per-civ victory-axis scorecard (every snapshot): yields, score, great works,
+-- spaceship parts, and cultural influence (count of majors this civ dominates)
+local function logScores(turn)
+  for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() then
+      local infl = 0
+      for o = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+        if o ~= pid then
+          local op = Players[o]
+          if op and op:IsAlive() and num(function() return pl:GetInfluenceLevel(o) end) >= 3 then infl = infl + 1 end
+        end
+      end
+      emit(string.format(
+        '{"k":"score","g":%s,"t":%d,"civ":%d,"score":%d,"culture":%d,"tourism":%d,"science":%d,"faith":%d,"gold":%d,"might":%d,"works":%d,"ship":%d,"infl":%d}',
+        q(gameId()), turn, pid,
+        num(function() return pl:GetScore() end),
+        num(function() return pl:GetTotalJONSCulturePerTurn() end),
+        num(function() return pl:GetTourism() end),
+        num(function() return pl:GetScience() end),
+        num(function() return pl:GetTotalFaithPerTurn() end),
+        num(function() return pl:GetGold() end),
+        num(function() return pl:GetMilitaryMight() end),
+        num(function() return pl:GetNumGreatWorks() end),
+        spaceshipCount(pl), infl))
+    end
+  end
+end
+
+-- city-state alliances (diplomatic influence): each CS's current major ally
+local function logCSAllies(turn)
+  for pid = GameDefines.MAX_MAJOR_CIVS, GameDefines.MAX_CIV_PLAYERS - 1 do
+    local pl = Players[pid]
+    if pl and pl:IsAlive() and not pl:IsBarbarian() then
+      local ally = num(function() return pl:GetAlly() end)
+      if ally >= 0 then
+        emit(string.format('{"k":"csally","g":%s,"t":%d,"cs":%d,"ally":%d}', q(gameId()), turn, pid, ally))
+      end
+    end
+  end
+end
+
+-- victory declaration (once): the winning civ + victory type
+local victoryDone = false
+local function logVictory(turn)
+  if victoryDone then return end
+  local wteam = num(function() return Game.GetWinner() end)
+  if wteam >= 0 then
+    victoryDone = true
+    local wciv = -1
+    for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+      local p = Players[pid]
+      if p and p:IsEverAlive() and p:GetTeam() == wteam then wciv = pid; break end
+    end
+    local vtype = num(function() return Game.GetVictory() end)
+    local vinfo = vtype >= 0 and GameInfo.Victories[vtype]
+    emit(string.format('{"k":"victory","g":%s,"t":%d,"civ":%d,"vtype":%s}',
+      q(gameId()), turn, wciv, q(vinfo and vinfo.Type or tostring(vtype))))
+  end
+end
+
 local function logTurn()
   local turn = Game.GetGameTurn()
   local year = Game.GetGameTurnYear()
@@ -418,6 +499,7 @@ local function logTurn()
   scan(logUnits, turn)
   scan(logTerritory, turn)   -- per turn: cheap row strings, drives the live view
   scan(logFog, turn)         -- per turn: human visibility for the FoW view mask
+  scan(logVictory, turn)     -- per turn: catch a declared victory the turn it lands
   if turn <= 1 or (turn % SNAPSHOT_EVERY) == 0 then
     scan(logImprovements, turn)
     scan(logEras, turn)
@@ -428,6 +510,8 @@ local function logTurn()
     scan(logGolden, turn)
     scan(logReligion, turn)
     scan(logPolicies, turn)
+    scan(logScores, turn)
+    scan(logCSAllies, turn)
   end
 end
 

@@ -127,6 +127,22 @@ CREATE TABLE IF NOT EXISTS ideologies (  -- each civ's ideology branch per snaps
   PRIMARY KEY (game_id, branch, turn, civ)
 );
 
+CREATE TABLE IF NOT EXISTS scores (      -- per-civ victory-axis scorecard per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER,
+  score INTEGER, culture INTEGER, tourism INTEGER, science INTEGER,
+  faith INTEGER, gold INTEGER, might INTEGER, works INTEGER, ship INTEGER, infl INTEGER,
+  PRIMARY KEY (game_id, branch, turn, civ)
+);
+
+CREATE TABLE IF NOT EXISTS csally (      -- each city-state's major ally per snapshot
+  game_id TEXT, branch INTEGER, turn INTEGER, cs INTEGER, ally INTEGER,
+  PRIMARY KEY (game_id, branch, turn, cs)
+);
+
+CREATE TABLE IF NOT EXISTS victories (   -- the declared victory (one per game)
+  game_id TEXT PRIMARY KEY, turn INTEGER, civ INTEGER, vtype TEXT
+);
+
 CREATE TABLE IF NOT EXISTS techs (       -- each civ's known tech ids per snapshot (CSV)
   game_id TEXT, branch INTEGER, turn INTEGER, civ INTEGER, ids TEXT,
   PRIMARY KEY (game_id, branch, turn, civ)
