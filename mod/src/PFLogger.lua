@@ -29,7 +29,7 @@
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.9.0"
+local PF_VERSION = "0.9.1"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -532,5 +532,12 @@ Events.SequenceGameInitComplete.Add(function() scan(onStart) end)
 Events.ActivePlayerTurnStart.Add(function()
   if not started then scan(onStart) else scan(logTurn) end
 end)
+
+-- A game-ending victory is declared mid-turn; the turn-start hook never fires
+-- after the game ends. Catch it on turn-end and when the end-game screen shows.
+Events.ActivePlayerTurnEnd.Add(function() scan(function() logVictory(Game.GetGameTurn()) end) end)
+if Events.EndGameShow then
+  Events.EndGameShow.Add(function() scan(function() logVictory(Game.GetGameTurn()) end) end)
+end
 
 print("PFLOG_BOOT PlanetForge Logger " .. PF_VERSION .. " loaded")
