@@ -20,6 +20,8 @@
 --   war      /snap  at-war major-civ pairs (engine diffs -> war declared / peace)
 --   techname once   tech id -> type map (LekMod has custom techs; read from game)
 --   tech     /snap  each major civ's known tech ids (engine diffs -> tech unlocks)
+--   cprobe   once   which candidate combat/kill Events exist in this build (probe)
+--   combat   /event raw arg dump of each fired UI combat/kill event (probe -> sig)
 --
 -- Ruins found and archaeology digs are NOT captured here -- the engine derives
 -- them from the goody-hut / Landmark improvements + unit positions we already log.
@@ -29,7 +31,7 @@
 -- terr/fog are per-turn (cheap row strings, good for the live view); the heavier
 -- sparse improvement scan runs every SNAPSHOT_EVERY turns.
 
-local PF_VERSION = "0.9.1"
+local PF_VERSION = "0.9.2"
 local SNAPSHOT_EVERY = 3   -- improvement scan cadence (turns)
 
 local function emit(s) print("PFLOG " .. s) end
@@ -491,6 +493,50 @@ local function logVictory(turn)
   end
 end
 
+-- ---- Combat / kill probe (v0.9.2) --------------------------------------------
+-- The logger runs in the UI context (InGameUIAddin), so only Events.* are
+-- reachable -- the gameplay-side GameEvents.CombatResult is not. We don't yet
+-- know which UI combat event LekMod v33.10 exposes, nor its arg layout, so this
+-- PROBES rather than assumes: at boot it reports which candidate events exist,
+-- and on every fire it dumps the raw args (index:type=value) as a "combat"
+-- record. One war's worth of these reveals the exact kill signature, which a
+-- later build wires into real kill records + harvester death attribution.
+-- Pure observation: subscribes to UI events only, changes nothing -> read-only.
+local COMBAT_EVENTS = { "EndCombatSim", "SerialEventUnitDestroyed", "UnitKilledInCombat" }
+local PROBE_ONLY    = { "RunCombatSim" }   -- existence reported, not subscribed (noisy pre-combat twin)
+
+local function handleCombat(name, ...)
+  local argc = select("#", ...)
+  local parts = {}
+  for i = 1, math.min(argc, 20) do
+    local v = select(i, ...)
+    parts[#parts + 1] = i .. ":" .. type(v) .. "=" .. tostring(v)
+  end
+  emit(string.format('{"k":"combat","g":%s,"t":%d,"ev":%s,"n":%d,"a":%s}',
+    q(gameId()), Game.GetGameTurn(), q(name), argc, q(table.concat(parts, "|"))))
+end
+
+local combatProbed = false
+local function probeCombat()
+  if combatProbed then return end
+  combatProbed = true
+  local function report(name, exists, subscribed)
+    emit(string.format('{"k":"cprobe","g":%s,"ev":%s,"exists":%s,"sub":%s}',
+      q(gameId()), q(name), (exists and "true" or "false"), (subscribed and "true" or "false")))
+  end
+  for _, name in ipairs(COMBAT_EVENTS) do
+    local ev = Events[name]
+    if ev then ev.Add(function(...) scan(handleCombat, name, ...) end) end
+    report(name, ev ~= nil, ev ~= nil)
+  end
+  for _, name in ipairs(PROBE_ONLY) do
+    report(name, Events[name] ~= nil, false)
+  end
+  -- gameplay-context hooks (expected absent in a UI addin, but confirm)
+  report("GameEvents", GameEvents ~= nil, false)
+  if GameEvents then report("GameEvents.CombatResult", GameEvents.CombatResult ~= nil, false) end
+end
+
 local function logTurn()
   local turn = Game.GetGameTurn()
   local year = Game.GetGameTurnYear()
@@ -525,6 +571,7 @@ local function onStart()
   scan(logPolicyNames)
   scan(logNaturalWonders)
   scan(logTerrainOnce)
+  scan(probeCombat)
   logTurn()
 end
 

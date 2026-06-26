@@ -15,8 +15,17 @@ Calibration run: **`66x42-civ14-sp1030`** — human is **Rome**, a wonder + conq
    97 of 102 combat events are `clash` (HP-loss); no `major_battle`/`major_defeat` possible, conquest
    casualties mostly invisible. Cause: a unit that dies mid-turn shows full HP at the prior snapshot and
    no captured enemy adjacent → filtered as a disband.
-   **Fix:** probe the LekMod Lua API for a kill/combat hook (`GameEvents.SerialEventUnitDestroyed`,
-   `GameEvents.CombatResult`, or similar) for ground-truth kills; keep the HP/diff method as fallback.
+   **PROBE DEPLOYED (logger v0.9.2).** The logger is a UI-context `InGameUIAddin`, so only `Events.*` are
+   reachable — the gameplay-side `GameEvents.CombatResult` is **not**. v0.9.2 adds a read-only probe that
+   (a) emits `cprobe` records at boot listing which candidate UI combat/kill events exist
+   (`EndCombatSim`, `SerialEventUnitDestroyed`, `UnitKilledInCombat`, `RunCombatSim`), and
+   (b) subscribes to the existing ones and dumps every fire's raw args as `combat` records
+   (`ev`, arg count `n`, `index:type=value` string `a`).
+   **Next session:** play a few turns of war with v0.9.2 active, grep `Lua.log` for `PFLOG {"k":"cprobe"`
+   and `"k":"combat"`, and report them back. The arg dump reveals the exact event + signature → then wire
+   real `kill` records (logger v0.9.3) and consume them in `archive/events.mjs` as ground-truth deaths,
+   keeping the HP/roster-diff method as fallback. (If no `combat` records fire during visible combat,
+   coverage is the limit — UI combat sims may only run for combat the human can see.)
 2. **`city_captured` = 0 is correct** (no city changed owner by T144). Validate when a city falls.
 3. **`great_general_born` = 0** — no great-general unit type seen; verify LekMod's GG unit type name
    (the GP set may not match `UNIT_GREAT_GENERAL`).
